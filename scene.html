@@ -121,15 +121,30 @@
   .meta { display: grid; gap: var(--s-1); justify-items: end; text-align: right; }
   .meta span { white-space: nowrap; font: var(--t-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; }
 
-  /* phone, portrait: map on top, the two panels side by side under it (M-1) */
+  .tabs { display: none; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+  button[aria-selected="true"] { border-color: var(--lamp); color: var(--lamp); }
+
+  /* phone, portrait: the map takes every spare pixel; notices sit above it, never on it;
+     Scene / Sound are tabs, one panel at a time (M-1, M-2) */
   @media (max-width: 720px) and (min-height: 501px) {
-    header { padding: var(--s-3) var(--s-4); gap: var(--s-2); }
-    main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; padding: var(--s-2) var(--s-3); gap: var(--s-2); }
+    header { display: grid; grid-template-columns: 1fr auto; padding: var(--s-2) var(--s-3); gap: var(--s-2); }
+    h1 { display: none; }
+    .actions { grid-column: 1 / -1; flex-wrap: nowrap; }
+    .actions button { flex: 1 1 auto; white-space: nowrap; }
+    .actions button, .tabs button { font-size: var(--t-xs); min-height: 2.75rem; padding-inline: var(--s-2); }
+    main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; padding: var(--s-2) var(--s-3); gap: var(--s-2); }
     .map, .side { grid-column: 1; }
-    .side { grid-template-columns: 1fr 1fr; grid-template-rows: none; gap: var(--s-2); }
+    .map { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+    .map canvas { height: 100%; min-height: 0; }
+    .notice { order: -1; position: static; transform: none; width: auto; gap: var(--s-1); padding: var(--s-2) var(--s-3);
+      border: 0; border-bottom: 1px solid var(--bdr); border-radius: 0; backdrop-filter: none; background: var(--panel); }
+    .notice p { font-size: var(--t-sm); }
+    .side { grid-template-columns: 1fr; gap: var(--s-2); }
+    .tabs { display: grid; }
+    body:not([data-tab="sound"]) #objPanel, body:not([data-tab="scene"]) #scenePanel, #sceneTitle { display: none; }
     .panel { padding: var(--s-3); gap: var(--s-2); }
-    .fields { grid-template-columns: 1fr 1fr; }
     footer { grid-template-columns: repeat(3, 1fr); gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-4); }
+    .read output { font-size: var(--t-md); }
     footer .gap, .meta { display: none; }
   }
   /* landscape phone: answer to height (W-5) */
@@ -149,7 +164,7 @@
   { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
 </head>
-<body>
+<body data-tab="scene">
 <header>
   <div class="title">
     <span class="eyebrow">HRTF sensor · <a href="index.html">3D head</a></span>
@@ -175,7 +190,11 @@
     </div>
   </div>
   <div class="side">
-    <section class="panel" aria-labelledby="sceneTitle">
+    <div class="tabs" role="tablist" aria-label="Panels">
+      <button role="tab" id="tabScene" aria-selected="true" aria-controls="scenePanel">Scene</button>
+      <button role="tab" id="tabSound" aria-selected="false" aria-controls="objPanel">Sound</button>
+    </div>
+    <section class="panel" aria-labelledby="sceneTitle" id="scenePanel">
       <h2 id="sceneTitle"><span>Scene</span></h2>
       <div class="row">
         <label class="file">Add sound<input type="file" id="files" accept="audio/*" multiple></label>
@@ -195,6 +214,7 @@
         <div class="row">
           <button id="objPlay" aria-pressed="false">Play</button>
           <button id="objLoop" aria-pressed="true">Loop</button>
+          <button id="objRemove">Remove</button>
           <div class="field"><input type="range" id="objGain" min="-40" max="6" step="0.5" value="0" data-default="0" aria-label="Sound level"><output id="objGainOut"></output><span class="label">Level</span></div>
         </div>
         <div class="fields">
@@ -202,7 +222,6 @@
           <label class="num"><span class="label">North m</span><input type="number" id="objN" step="0.1"></label>
           <label class="num"><span class="label">Height m</span><input type="number" id="objH" step="0.1" min="-5" max="20"></label>
         </div>
-        <div class="row"><button id="objRemove">Remove</button></div>
       </div>
     </section>
   </div>
@@ -317,7 +336,12 @@ async function addFiles(files, at) {
 }
 $("files").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
 function clamp(p) { p.e = Math.max(-scene.w / 2, Math.min(scene.w / 2, p.e)); p.n = Math.max(-scene.d / 2, Math.min(scene.d / 2, p.n)); }
-function select(o) { selected = o; refresh(); }
+function select(o) { selected = o; if (o) tab("sound"); refresh(); }
+function tab(t) {   // phone portrait shows one panel at a time ("none" = folded, map only); elsewhere both stay visible and this is inert
+  document.body.dataset.tab = t;
+  $("tabScene").setAttribute("aria-selected", String(t === "scene")); $("tabSound").setAttribute("aria-selected", String(t === "sound"));
+}
+for (const t of ["scene", "sound"]) $("tab" + t[0].toUpperCase() + t.slice(1)).onclick = () => tab(document.body.dataset.tab === t ? "none" : t);   // tap the open tab again to fold it
 function removeObject(o) {
   send({ type: "object", id: o.id, x: 0, y: 0, z: 0, gain: 0, flags: 0 });   // fades over one block, then the buffer goes
   setTimeout(() => send({ type: "buffer", id: o.id, samples: new Float32Array(0) }), 50);
@@ -362,7 +386,9 @@ function refresh() {
   const n = flash || trackerNotice
     || (engineError && ["Sound engine stopped", `${engineError}. Reload the page; if it repeats, the browser can't run the engine.`])
     || (!running && ["Sound is off", "Press <strong>Sound on</strong> — browsers only start audio after a click."])
-    || (!scene.objects.length && ["Empty scene", "Drop audio files on the map, or press <strong>Add sound</strong>. Put headphones on."]);
+    || (!scene.objects.length && ["Empty scene", matchMedia("(pointer: coarse)").matches
+        ? "Press <strong>Add sound</strong> to pick audio files. Put headphones on."
+        : "Drop audio files on the map, or press <strong>Add sound</strong>. Put headphones on."]);
   $("notice").hidden = !n;
   if (n) { $("noticeTitle").textContent = n[0]; $("noticeText").innerHTML = n[1]; }
 }
@@ -376,7 +402,7 @@ function layout() {
   const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  view = { s: Math.min(r.width / (scene.w + 2), r.height / (scene.d + 2)), cx: r.width / 2, cy: r.height / 2 };
+  view = { s: Math.min(r.width / (scene.w + 2), (r.height - 40) / scene.d), cx: r.width / 2, cy: r.height / 2 };   // 20 px above and below for the label
 }
 const px = (e, n) => [view.cx + e * view.s, view.cy - n * view.s];
 const m = (x, y) => ({ e: (x - view.cx) / view.s, n: (view.cy - y) / view.s });
