@@ -209,7 +209,7 @@
     <section class="panel" aria-labelledby="sceneTitle" id="scenePanel">
       <h2 id="sceneTitle"><span>Scene</span></h2>
       <div class="row">
-        <label class="file">Add sound<input type="file" id="files" accept="audio/*" multiple></label>
+        <label class="file">Add sound<input type="file" id="files" multiple><!-- no accept filter: iOS greys out WAV/MP3 under accept="audio/*"; non-audio files get the "Couldn't read" notice --> </label>
         <div class="field"><input type="range" id="master" min="-30" max="6" step="0.5" value="0" data-default="0" aria-label="Master level"><output id="masterOut"></output><span class="label">Master</span></div>
       </div>
       <div class="fields">
