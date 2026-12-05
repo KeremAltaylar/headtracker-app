@@ -109,6 +109,12 @@
     border: 1px solid var(--bdr); border-radius: 0.75rem; backdrop-filter: blur(6px);
   }
   .notice[hidden] { display: none; }
+
+  /* the 3D head from index.html, small, in the map's upper right; touches pass through to the map */
+  .head-inset { position: absolute; top: var(--s-3); right: var(--s-3); width: 9rem; aspect-ratio: 1; pointer-events: none;
+    border: 1px solid var(--bdr); border-radius: 0.75rem; background: color-mix(in oklch, var(--panel) 88%, transparent); overflow: hidden; }
+  .head-inset[hidden] { display: none; }
+  .map .head-inset canvas { width: 100%; height: 100%; }
   .notice p { margin: 0; color: var(--dim); }
   .notice strong { color: var(--ink); font-weight: 500; }
 
@@ -139,6 +145,9 @@
     .notice { order: -1; position: static; transform: none; width: auto; gap: var(--s-1); padding: var(--s-2) var(--s-3);
       border: 0; border-bottom: 1px solid var(--bdr); border-radius: 0; backdrop-filter: none; background: var(--panel); }
     .notice p { font-size: var(--t-sm); }
+    .head-inset { position: relative; top: auto; right: auto; grid-row: 2; grid-column: 1; justify-self: end; align-self: start;
+      width: 6.5rem; margin: var(--s-2); }
+    .map > canvas { grid-row: 2; grid-column: 1; }
     .side { grid-template-columns: 1fr; gap: var(--s-2); }
     .tabs { display: grid; }
     body:not([data-tab="sound"]) #objPanel, body:not([data-tab="scene"]) #scenePanel, #sceneTitle { display: none; }
@@ -155,13 +164,15 @@
     .panel { padding: var(--s-2) var(--s-3); gap: var(--s-2); }
     footer { display: none; }
     body { grid-template-rows: auto 1fr; }
+    .head-inset { width: 6rem; top: var(--s-2); right: var(--s-2); }
     .map { grid-column: span 6; }
     .side { grid-column: span 6; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
     .fields { grid-template-columns: 1fr 1fr; }
   }
 </style>
 <script type="importmap">
-  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                 "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
 </script>
 </head>
 <body data-tab="scene">
@@ -184,6 +195,7 @@
 <main>
   <div class="map" id="map">
     <canvas id="stage" tabindex="0" aria-label="Scene map, north up. Drag sounds or the listener; arrow keys move the selected sound (shift: 1 m)."></canvas>
+    <div class="head-inset" id="headInset" aria-hidden="true"><canvas id="headView"></canvas></div>
     <div class="notice" id="notice" role="status">
       <span class="eyebrow" id="noticeTitle"></span>
       <p id="noticeText"></p>
@@ -242,6 +254,7 @@
 import * as THREE from "three";
 import { createTracker } from "./tracker.js";
 import { knob } from "./knob.js";
+import { createHead } from "./head3d.js";
 const $ = (id) => document.getElementById(id);
 const dB = (v) => Math.pow(10, v / 20);
 const fmtDb = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + " dB";
@@ -293,6 +306,8 @@ const tracker = createTracker({ state: (state, text, notice) => {
   refresh();
 }, data: () => sendHead() });
 if (tracker.noBluetooth) $("connect").disabled = true;
+try { createHead($("headView"), tracker, { inset: true, onMissing: () => { $("headInset").hidden = true; } }); }
+catch { $("headInset").hidden = true; }   // no WebGL: the map still works, just without the head
 $("connect").onclick = tracker.toggle; $("demo").onclick = tracker.demo; $("recenter").onclick = tracker.recenter;
 addEventListener("keydown", (e) => { if ((e.key === "r" || e.key === "R") && !e.target.matches("input")) tracker.recenter(); });
 

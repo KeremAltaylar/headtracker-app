@@ -146,8 +146,7 @@
 </footer>
 
 <script type="module">
-import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { createHead } from "./head3d.js";
 
 import { createTracker } from "./tracker.js";
 const $ = (id) => document.getElementById(id);
@@ -177,99 +176,20 @@ $("recenter").onclick = tracker.recenter;
 $("demo").onclick = tracker.demo;
 addEventListener("keydown", (e) => { if (e.key === "r" || e.key === "R") tracker.recenter(); });
 
-const shown = new THREE.Quaternion();      // smoothed, what is drawn
 setInterval(() => {
   $("rate").textContent = `${tracker.rate} Hz · ${tracker.loss === null ? "—" : tracker.loss.toFixed(1)}% loss`;
 }, 1000);
 
 // ---------- scene ----------
-const css = (v) => {  // resolve an oklch token to a three.js colour via the browser
-  const c = document.createElement("canvas").getContext("2d");
-  c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-  c.fillRect(0, 0, 1, 1);
-  const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
-  return new THREE.Color(r / 255, g / 255, b / 255).convertSRGBToLinear();
-};
-const canvas = $("stage");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
-camera.position.set(0, 0.35, -7.2);   // behind the head: you see it as you see yourself
-camera.lookAt(0, -0.1, 0);
-
-scene.add(new THREE.HemisphereLight(css("--ink"), css("--sunk"), 0.9));
-const key = new THREE.DirectionalLight(css("--ink"), 2.2); key.position.set(2, 3, -4); scene.add(key);
-const rim = new THREE.DirectionalLight(css("--accent"), 1.6); rim.position.set(-3, 1.5, 3); scene.add(rim);
-
-// compass ring on the floor: ticks every 30°, a longer one at forward (+Z, toward you)
-const floorY = -1.25, ring = new THREE.Group();
-const lineMat = new THREE.LineBasicMaterial({ color: css("--hairline") });
-ring.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
-  Array.from({ length: 128 }, (_, i) => new THREE.Vector3(Math.sin(i / 128 * Math.PI * 2) * 1.6, 0, Math.cos(i / 128 * Math.PI * 2) * 1.6))), lineMat));
-for (let i = 0; i < 12; i++) {
-  const a = i / 12 * Math.PI * 2, r1 = i === 0 ? 1.95 : 1.75;
-  ring.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(Math.sin(a) * 1.6, 0, Math.cos(a) * 1.6), new THREE.Vector3(Math.sin(a) * r1, 0, Math.cos(a) * r1)]),
-    i === 0 ? new THREE.LineBasicMaterial({ color: css("--dim") }) : lineMat));
-}
-ring.position.y = floorY; scene.add(ring);
-// yaw pointer: a short line on the ring that follows where the face points
-const pointer = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 1.35), new THREE.Vector3(0, 0, 1.6)]),
-  new THREE.LineBasicMaterial({ color: css("--lamp") }));
-pointer.position.y = floorY; scene.add(pointer);
-
-// The scan is a bust: split it at the neck so the shoulders stay put and only the head turns.
-// Calibration knob: NECK is the cut height as a fraction of the bust's height.
-const NECK = 0.41, SEAM = 0.015;
-renderer.localClippingEnabled = true;
-const pivot = new THREE.Group(), body = new THREE.Group();   // pivot rotates about the neck
-scene.add(pivot, body);
-const headClipLocal = new THREE.Plane(new THREE.Vector3(0, 1, 0), SEAM), headClip = new THREE.Plane();
-const bodyClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);   // world space: keeps y < neck
-new GLTFLoader().load("head.glb", (gltf) => {
-  const head = gltf.scene, shoulders = head.clone();
-  const box = new THREE.Box3().setFromObject(head), size = box.getSize(new THREE.Vector3());
-  const s = 2.1 / size.y, c = box.getCenter(new THREE.Vector3()).multiplyScalar(s);
-  for (const [obj, planes] of [[head, [headClip]], [shoulders, [bodyClip]]]) {
-    const mat = new THREE.MeshStandardMaterial({ color: css("--dim"), roughness: 0.62, metalness: 0, clippingPlanes: planes, side: THREE.DoubleSide });
-    obj.traverse((o) => { if (o.isMesh) o.material = mat; });
-    obj.scale.setScalar(s);
-    obj.position.set(-c.x, -c.y + 1.05 - NECK * 2.1, -c.z + 0.15);   // neck at the group origin
-  }
-  pivot.position.y = body.position.y = -1.0 + NECK * 2.1;
-  bodyClip.constant = pivot.position.y + SEAM;
-  pivot.add(head); body.add(shoulders);
-}, undefined, () => setState("error", "Head model missing", ["Couldn't load head.glb",
-  "Open this page from a local server (<strong>python -m http.server</strong>), not by double-clicking the file."]));
-
-function resize() {
-  const { clientWidth: w, clientHeight: h } = canvas.parentElement;
-  renderer.setSize(w, h, false); camera.aspect = w / h;
-  camera.fov = w / h < 0.8 ? 40 : 28;   // narrow phone: pull back so the head fits
-  camera.updateProjectionMatrix();
-}
-new ResizeObserver(resize).observe(canvas.parentElement);
-
-const target = new THREE.Quaternion(), e = new THREE.Euler(), deg = THREE.MathUtils.radToDeg;
-let tPrev = performance.now();
+const deg = (r) => r * 180 / Math.PI;
 const fmt = (v) => ((v < 0 ? "−" : "+") + Math.abs(v).toFixed(1)).padStart(6, " ") + "°";   // figure space (U+2007) keeps the width
-renderer.setAnimationLoop(() => {
-  const now = performance.now(), dt = (now - tPrev) / 1000; tPrev = now;
-  if (tracker.hasData) {
-    tracker.pose(target);
-    shown.slerp(target, 1 - Math.exp(-dt * 40));   // ~25 ms smoothing: hides packet jitter, keeps latency low
-    e.setFromQuaternion(shown, "YXZ");
-    $("yaw").textContent = fmt(deg(e.y)); $("pitch").textContent = fmt(deg(e.x)); $("roll").textContent = fmt(deg(e.z));
-    pointer.rotation.y = e.y;
-  } else {
-    shown.slerp(new THREE.Quaternion(), 1 - Math.exp(-dt * 4));
-    for (const id of ["yaw", "pitch", "roll"]) $(id).textContent = "—";
-  }
-  pivot.quaternion.copy(shown);
-  pivot.updateMatrixWorld();
-  headClip.copy(headClipLocal).applyMatrix4(pivot.matrixWorld);   // the head's cut turns with it
-  renderer.render(scene, camera);
+createHead($("stage"), tracker, {
+  onFrame: (e) => {
+    if (e) { $("yaw").textContent = fmt(deg(e.y)); $("pitch").textContent = fmt(deg(e.x)); $("roll").textContent = fmt(deg(e.z)); }
+    else for (const id of ["yaw", "pitch", "roll"]) $(id).textContent = "—";
+  },
+  onMissing: () => setState("error", "Head model missing", ["Couldn't load head.glb",
+    "Open this page from a local server (<strong>python -m http.server</strong>), not by double-clicking the file."]),
 });
 </script>
 </body>
