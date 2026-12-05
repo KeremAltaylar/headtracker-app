@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Head Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Courier+Prime&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
+<style>
+  /* Values from Design System/Tokens.md — nothing chosen here. */
+  :root {
+    --sunk: oklch(18% 0.012 162); --ground: oklch(24% 0.014 162); --panel: oklch(28% 0.015 162);
+    --raised: oklch(33% 0.016 162); --hairline: oklch(36% 0.016 162);
+    --ink: oklch(92.5% 0.006 150); --dim: oklch(78% 0.011 150); --faint: oklch(71% 0.013 150);
+    --accent: oklch(83% 0.040 138); --lamp: oklch(88% 0.085 140);
+    --bdr: color-mix(in oklch, var(--accent) 16%, transparent);
+    --font-display: "Cormorant Garamond", Georgia, serif;
+    --font-body: "Newsreader", Georgia, serif;
+    --font-mono: "Courier Prime", ui-monospace, monospace;
+    --t-xs: 0.68rem; --t-sm: 0.78rem; --t-base: 1.0625rem; --t-md: 1.15rem;
+    --t-lg: clamp(1.5rem, 2.4vw, 1.9rem); --t-xl: clamp(1.75rem, 3.5vw, 2.5rem);
+    --track-meta: 0.18em; --track-eyebrow: 0.28em;
+    --s-1: 0.25rem; --s-2: 0.5rem; --s-3: 0.75rem; --s-4: 1rem; --s-5: 1.5rem; --s-6: 2rem;
+    --d-fast: 180ms; --ease: cubic-bezier(0.77, 0, 0.18, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--sunk); color: var(--ink); font: var(--t-base)/1.45 var(--font-body);
+    display: grid; grid-template-rows: auto 1fr auto; height: 100dvh; overflow: hidden;
+  }
+  .eyebrow, .label { font: var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); }
+  .label { letter-spacing: var(--track-meta); }
+
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4);
+    padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--bdr); background: var(--ground);
+  }
+  .title { display: grid; gap: var(--s-1); }
+  h1 { margin: 0; font: 600 var(--t-lg)/1 var(--font-display); text-wrap: balance; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+
+  button, select {
+    font: var(--t-sm) var(--font-mono); letter-spacing: var(--track-meta); text-transform: uppercase;
+    color: var(--ink); background: var(--raised); border: 1px solid var(--hairline); border-radius: 999px;
+    padding: var(--s-2) var(--s-4); cursor: pointer;
+  }
+  button:hover:not(:disabled), select:hover { border-color: var(--dim); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: var(--sunk); border-color: var(--accent); }
+  button[aria-pressed="true"] { border-color: var(--lamp); color: var(--lamp); }
+  :focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    button, select, .lamp { transition: border-color var(--d-fast) var(--ease), background var(--d-fast) var(--ease), box-shadow var(--d-fast) var(--ease); }
+  }
+
+  .status { display: flex; align-items: center; gap: var(--s-2); }
+  .lamp { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--hairline); }
+  .status[data-state="live"] .lamp { background: var(--lamp); box-shadow: 0 0 0.6rem var(--lamp); }
+  .status[data-state="demo"] .lamp { background: var(--dim); }
+  .status[data-state="connecting"] .lamp { background: var(--dim); animation: pulse 1s infinite alternate; }
+  .status[data-state="error"] .lamp { background: oklch(70% 0.14 30); }
+  @keyframes pulse { to { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { .status .lamp { animation: none !important; } }
+
+  main { position: relative; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .notice {
+    position: absolute; left: 50%; bottom: var(--s-5); transform: translateX(-50%);
+    width: min(36rem, calc(100% - 2 * var(--s-4))); display: grid; gap: var(--s-2); justify-items: center;
+    text-align: center; padding: var(--s-4) var(--s-5); background: color-mix(in oklch, var(--panel) 88%, transparent);
+    border: 1px solid var(--bdr); border-radius: 0.75rem; backdrop-filter: blur(6px);
+  }
+  .notice[hidden] { display: none; }
+  .notice p { margin: 0; color: var(--dim); max-width: 66ch; }
+  .notice strong { color: var(--ink); font-weight: 500; }
+
+  footer {
+    display: grid; grid-template-columns: repeat(3, auto) 1fr auto; align-items: end; gap: var(--s-6);
+    padding: var(--s-4) var(--s-5); border-top: 1px solid var(--bdr); background: var(--ground);
+  }
+  .read { display: grid; gap: var(--s-1); }
+  .read output { font: var(--t-xl)/1 var(--font-mono); font-variant-numeric: tabular-nums; min-width: 5ch; }
+  .meta { display: grid; gap: var(--s-1); justify-items: end; text-align: right; }
+  .meta span { white-space: nowrap; font: var(--t-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+  .meta a { color: var(--faint); }
+  .settings { display: flex; gap: var(--s-4); align-items: center; }
+  .settings label { display: flex; gap: var(--s-2); align-items: center; }
+  input[type="checkbox"] { accent-color: var(--accent); width: 1rem; height: 1rem; }
+
+  @media (max-width: 720px) {
+    header { padding: var(--s-3) var(--s-4); }
+    footer { grid-template-columns: repeat(3, 1fr); gap: var(--s-3) var(--s-4); padding: var(--s-3) var(--s-4); }
+    .settings, .meta { grid-column: 1 / -1; justify-content: space-between; justify-items: start; text-align: left; }
+  }
+  @media (max-height: 500px) {   /* landscape phone: answer to height (W-5) */
+    header, footer { padding-block: var(--s-2); }
+    .read output { font-size: var(--t-lg); }
+  }
+</style>
+<script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  } }
+</script>
+</head>
+<body>
+<header>
+  <div class="title">
+    <span class="eyebrow">HRTF sensor · prototype</span>
+    <h1>Head Tracker</h1>
+  </div>
+  <div class="status" id="status" data-state="idle" role="status" aria-live="polite">
+    <span class="lamp" aria-hidden="true"></span><span class="label" id="statusText">Not connected</span>
+  </div>
+  <div class="actions">
+    <button class="primary" id="connect">Connect</button>
+    <button id="demo" aria-pressed="false">Demo</button>
+    <button id="recenter" title="Look straight ahead, then press (or press BOOT on the sensor). Key: R">Recenter</button>
+    <button id="calibrate" disabled title="Keep the sensor still for 2 s">Calibrate</button>
+  </div>
+</header>
+
+<main>
+  <canvas id="stage" aria-label="3D head following the sensor orientation"></canvas>
+  <div class="notice" id="notice">
+    <span class="eyebrow" id="noticeTitle">No sensor</span>
+    <p id="noticeText">Switch the sensor on, then <strong>Connect</strong>. No hardware yet? Try <strong>Demo</strong>.</p>
+  </div>
+</main>
+
+<footer>
+  <div class="read"><span class="label">Yaw</span><output id="yaw">—</output></div>
+  <div class="read"><span class="label">Pitch</span><output id="pitch">—</output></div>
+  <div class="read"><span class="label">Roll</span><output id="roll">—</output></div>
+  <div class="settings">
+    <label class="label"><input type="checkbox" id="mirror"> Mirror</label>
+  </div>
+  <div class="meta">
+    <span id="rate">— Hz · — loss</span>
+    <span id="fw">firmware —</span>
+    <span>Head: Lee Perry-Smith, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></span>
+  </div>
+</footer>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+import { createTracker } from "./tracker.js";
+const $ = (id) => document.getElementById(id);
+
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+// ---------- status / empty / error states ----------
+function setState(state, text, notice) {
+  $("status").dataset.state = state;
+  $("statusText").textContent = text;
+  $("notice").hidden = !notice;
+  if (notice) { $("noticeTitle").textContent = notice[0]; $("noticeText").innerHTML = notice[1]; }
+  $("connect").textContent = tracker.wanted ? "Disconnect" : "Connect";
+  $("calibrate").disabled = !tracker.canCalibrate;
+  $("demo").setAttribute("aria-pressed", String(tracker.demoOn));
+  if (tracker.fw) $("fw").textContent = tracker.fw;
+}
+const tracker = createTracker({ state: setState });
+if (tracker.noBluetooth) $("connect").disabled = true;
+tracker.mirror = $("mirror").checked = store.get("mirrorBack", "0") === "1";
+$("mirror").onchange = (e) => { tracker.mirror = e.target.checked; store.set("mirrorBack", e.target.checked ? "1" : "0"); };
+
+$("connect").onclick = tracker.toggle;
+$("calibrate").onclick = tracker.calibrate;
+$("recenter").onclick = tracker.recenter;
+$("demo").onclick = tracker.demo;
+addEventListener("keydown", (e) => { if (e.key === "r" || e.key === "R") tracker.recenter(); });
+
+const shown = new THREE.Quaternion();      // smoothed, what is drawn
+setInterval(() => {
+  $("rate").textContent = `${tracker.rate} Hz · ${tracker.loss === null ? "—" : tracker.loss.toFixed(1)}% loss`;
+}, 1000);
+
+// ---------- scene ----------
+const css = (v) => {  // resolve an oklch token to a three.js colour via the browser
+  const c = document.createElement("canvas").getContext("2d");
+  c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  c.fillRect(0, 0, 1, 1);
+  const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+  return new THREE.Color(r / 255, g / 255, b / 255).convertSRGBToLinear();
+};
+const canvas = $("stage");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
+camera.position.set(0, 0.35, -7.2);   // behind the head: you see it as you see yourself
+camera.lookAt(0, -0.1, 0);
+
+scene.add(new THREE.HemisphereLight(css("--ink"), css("--sunk"), 0.9));
+const key = new THREE.DirectionalLight(css("--ink"), 2.2); key.position.set(2, 3, -4); scene.add(key);
+const rim = new THREE.DirectionalLight(css("--accent"), 1.6); rim.position.set(-3, 1.5, 3); scene.add(rim);
+
+// compass ring on the floor: ticks every 30°, a longer one at forward (+Z, toward you)
+const floorY = -1.25, ring = new THREE.Group();
+const lineMat = new THREE.LineBasicMaterial({ color: css("--hairline") });
+ring.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+  Array.from({ length: 128 }, (_, i) => new THREE.Vector3(Math.sin(i / 128 * Math.PI * 2) * 1.6, 0, Math.cos(i / 128 * Math.PI * 2) * 1.6))), lineMat));
+for (let i = 0; i < 12; i++) {
+  const a = i / 12 * Math.PI * 2, r1 = i === 0 ? 1.95 : 1.75;
+  ring.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(Math.sin(a) * 1.6, 0, Math.cos(a) * 1.6), new THREE.Vector3(Math.sin(a) * r1, 0, Math.cos(a) * r1)]),
+    i === 0 ? new THREE.LineBasicMaterial({ color: css("--dim") }) : lineMat));
+}
+ring.position.y = floorY; scene.add(ring);
+// yaw pointer: a short line on the ring that follows where the face points
+const pointer = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 1.35), new THREE.Vector3(0, 0, 1.6)]),
+  new THREE.LineBasicMaterial({ color: css("--lamp") }));
+pointer.position.y = floorY; scene.add(pointer);
+
+// The scan is a bust: split it at the neck so the shoulders stay put and only the head turns.
+// Calibration knob: NECK is the cut height as a fraction of the bust's height.
+const NECK = 0.41, SEAM = 0.015;
+renderer.localClippingEnabled = true;
+const pivot = new THREE.Group(), body = new THREE.Group();   // pivot rotates about the neck
+scene.add(pivot, body);
+const headClipLocal = new THREE.Plane(new THREE.Vector3(0, 1, 0), SEAM), headClip = new THREE.Plane();
+const bodyClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);   // world space: keeps y < neck
+new GLTFLoader().load("head.glb", (gltf) => {
+  const head = gltf.scene, shoulders = head.clone();
+  const box = new THREE.Box3().setFromObject(head), size = box.getSize(new THREE.Vector3());
+  const s = 2.1 / size.y, c = box.getCenter(new THREE.Vector3()).multiplyScalar(s);
+  for (const [obj, planes] of [[head, [headClip]], [shoulders, [bodyClip]]]) {
+    const mat = new THREE.MeshStandardMaterial({ color: css("--dim"), roughness: 0.62, metalness: 0, clippingPlanes: planes, side: THREE.DoubleSide });
+    obj.traverse((o) => { if (o.isMesh) o.material = mat; });
+    obj.scale.setScalar(s);
+    obj.position.set(-c.x, -c.y + 1.05 - NECK * 2.1, -c.z + 0.15);   // neck at the group origin
+  }
+  pivot.position.y = body.position.y = -1.0 + NECK * 2.1;
+  bodyClip.constant = pivot.position.y + SEAM;
+  pivot.add(head); body.add(shoulders);
+}, undefined, () => setState("error", "Head model missing", ["Couldn't load head.glb",
+  "Open this page from a local server (<strong>python -m http.server</strong>), not by double-clicking the file."]));
+
+function resize() {
+  const { clientWidth: w, clientHeight: h } = canvas.parentElement;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  camera.fov = w / h < 0.8 ? 40 : 28;   // narrow phone: pull back so the head fits
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(canvas.parentElement);
+
+const target = new THREE.Quaternion(), e = new THREE.Euler(), deg = THREE.MathUtils.radToDeg;
+let tPrev = performance.now();
+const fmt = (v) => ((v < 0 ? "−" : "+") + Math.abs(v).toFixed(1)).padStart(6, " ") + "°";   // figure space (U+2007) keeps the width
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), dt = (now - tPrev) / 1000; tPrev = now;
+  if (tracker.hasData) {
+    tracker.pose(target);
+    shown.slerp(target, 1 - Math.exp(-dt * 40));   // ~25 ms smoothing: hides packet jitter, keeps latency low
+    e.setFromQuaternion(shown, "YXZ");
+    $("yaw").textContent = fmt(deg(e.y)); $("pitch").textContent = fmt(deg(e.x)); $("roll").textContent = fmt(deg(e.z));
+    pointer.rotation.y = e.y;
+  } else {
+    shown.slerp(new THREE.Quaternion(), 1 - Math.exp(-dt * 4));
+    for (const id of ["yaw", "pitch", "roll"]) $(id).textContent = "—";
+  }
+  pivot.quaternion.copy(shown);
+  pivot.updateMatrixWorld();
+  headClip.copy(headClipLocal).applyMatrix4(pivot.matrixWorld);   // the head's cut turns with it
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

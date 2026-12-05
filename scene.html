@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ambisonic Scene</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Courier+Prime&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
+<style>
+  /* Values from Design System/Tokens.md — nothing chosen here. */
+  :root {
+    --sunk: oklch(18% 0.012 162); --ground: oklch(24% 0.014 162); --panel: oklch(28% 0.015 162);
+    --raised: oklch(33% 0.016 162); --hairline: oklch(36% 0.016 162);
+    --ink: oklch(92.5% 0.006 150); --dim: oklch(78% 0.011 150); --faint: oklch(71% 0.013 150);
+    --accent: oklch(83% 0.040 138); --lamp: oklch(88% 0.085 140);
+    --bdr: color-mix(in oklch, var(--accent) 16%, transparent);
+    --rel-1: oklch(80% 0.09 60); --rel-2: oklch(80% 0.08 230); --rel-3: oklch(82% 0.08 320);
+    --rel-4: oklch(85% 0.06 140); --rel-5: oklch(84% 0.08 95); --rel-6: oklch(78% 0.08 285);
+    --font-display: "Cormorant Garamond", Georgia, serif;
+    --font-body: "Newsreader", Georgia, serif;
+    --font-mono: "Courier Prime", ui-monospace, monospace;
+    --t-xs: 0.68rem; --t-sm: 0.78rem; --t-base: 1.0625rem; --t-md: 1.15rem;
+    --t-lg: clamp(1.5rem, 2.4vw, 1.9rem); --t-xl: clamp(1.75rem, 3.5vw, 2.5rem);
+    --track-meta: 0.18em; --track-eyebrow: 0.28em;
+    --s-1: 0.25rem; --s-2: 0.5rem; --s-3: 0.75rem; --s-4: 1rem; --s-5: 1.5rem; --s-6: 2rem;
+    --d-fast: 180ms; --ease: cubic-bezier(0.77, 0, 0.18, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--sunk); color: var(--ink); font: var(--t-base)/1.45 var(--font-body);
+    display: grid; grid-template-rows: auto 1fr auto; height: 100dvh; overflow: hidden;
+  }
+  .eyebrow, .label { font: var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); }
+  .label { letter-spacing: var(--track-meta); }
+  a { color: var(--faint); }
+
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4);
+    padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--bdr); background: var(--ground);
+  }
+  .title { display: grid; gap: var(--s-1); }
+  h1 { margin: 0; font: 600 var(--t-lg)/1 var(--font-display); text-wrap: balance; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+
+  button, select, .file {
+    font: var(--t-sm) var(--font-mono); letter-spacing: var(--track-meta); text-transform: uppercase;
+    color: var(--ink); background: var(--raised); border: 1px solid var(--hairline); border-radius: 999px;
+    padding: var(--s-2) var(--s-4); cursor: pointer; text-align: center;
+  }
+  button:hover:not(:disabled), select:hover, .file:hover { border-color: var(--dim); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: var(--sunk); border-color: var(--accent); }
+  button[aria-pressed="true"] { border-color: var(--lamp); color: var(--lamp); }
+  :focus-visible, .file:focus-within { outline: 2px solid var(--lamp); outline-offset: 2px; }
+  .file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    button, select, .file, .lamp, .knob-arc { transition: border-color var(--d-fast) var(--ease), background var(--d-fast) var(--ease), box-shadow var(--d-fast) var(--ease), stroke var(--d-fast) var(--ease); }
+  }
+
+  .status { display: flex; align-items: center; gap: var(--s-2); }
+  .lamp { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--hairline); }
+  .status[data-state="live"] .lamp { background: var(--lamp); box-shadow: 0 0 0.6rem var(--lamp); }
+  .status[data-state="demo"] .lamp { background: var(--dim); }
+  .status[data-state="connecting"] .lamp { background: var(--dim); animation: pulse 1s infinite alternate; }
+  .status[data-state="error"] .lamp { background: oklch(70% 0.14 30); }
+  @keyframes pulse { to { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { .status .lamp { animation: none !important; } }
+
+  /* 12-column stage: the map takes 8, the two panels 4 (C-9) */
+  main { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s-4); padding: var(--s-4) var(--s-5); min-height: 0; }
+  .map { grid-column: span 8; position: relative; min-height: 0; border: 1px solid var(--bdr); border-radius: 0.75rem; background: var(--ground); overflow: hidden; }
+  .map canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  .map.drop { border-color: var(--lamp); }
+  .side { grid-column: span 4; display: grid; align-content: start; gap: var(--s-4); min-height: 0; }
+  .panel { display: grid; align-content: start; gap: var(--s-3); padding: var(--s-4); background: var(--panel); border: 1px solid var(--bdr); border-radius: 0.75rem; min-height: 0; }
+  .panel h2 { margin: 0; font: 600 var(--t-md)/1.1 var(--font-display); display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+  .panel h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+  .row > * { flex: 1 1 auto; }
+  .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+  .num { display: grid; gap: var(--s-1); }
+  .num input {
+    width: 100%; font: var(--t-sm) var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink);
+    background: var(--sunk); border: 1px solid var(--hairline); border-radius: 0.4rem; padding: var(--s-1) var(--s-2);
+  }
+  .swatch { width: 0.8rem; height: 0.8rem; border-radius: 50%; flex: none; }
+  .empty { margin: 0; color: var(--dim); font-size: var(--t-sm); max-width: 66ch; }
+
+  /* knob (W-3 / C-12) */
+  .field { display: grid; justify-items: center; gap: var(--s-1); flex: 0 0 auto; }
+  .field output { font: var(--t-xs) var(--font-mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+  .knob { position: relative; width: 2.6rem; aspect-ratio: 1; border-radius: 50%; cursor: ns-resize; touch-action: none;
+    display: grid; place-items: center; background: radial-gradient(circle at 34% 28%, var(--raised), var(--sunk) 78%); }
+  .knob svg { width: 118%; height: 118%; overflow: visible; }
+  .knob-track, .knob-arc { fill: none; stroke-width: 3; transform: rotate(135deg); transform-origin: 24px 24px; }
+  .knob-track { stroke: var(--hairline); stroke-dasharray: 84.82 113.1; }
+  .knob-arc { stroke: var(--accent); stroke-linecap: round; }
+  .knob-pointer { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; transform-origin: 24px 24px; }
+  .knob:hover .knob-arc, .knob.is-focused .knob-arc { stroke: var(--lamp); }
+  .knob.is-focused { outline: 2px solid var(--lamp); outline-offset: 3px; }
+  .knob input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
+
+  .notice {
+    position: absolute; left: 50%; bottom: var(--s-5); transform: translateX(-50%);
+    width: min(30rem, calc(100% - 2 * var(--s-4))); display: grid; gap: var(--s-2); justify-items: center;
+    text-align: center; padding: var(--s-4) var(--s-5); background: color-mix(in oklch, var(--panel) 88%, transparent);
+    border: 1px solid var(--bdr); border-radius: 0.75rem; backdrop-filter: blur(6px);
+  }
+  .notice[hidden] { display: none; }
+  .notice p { margin: 0; color: var(--dim); }
+  .notice strong { color: var(--ink); font-weight: 500; }
+
+  footer {
+    display: grid; grid-template-columns: repeat(3, auto) 1fr auto; align-items: end; gap: var(--s-6);
+    padding: var(--s-3) var(--s-5); border-top: 1px solid var(--bdr); background: var(--ground);
+  }
+  .read { display: grid; gap: var(--s-1); }
+  .read output { font: var(--t-lg)/1 var(--font-mono); font-variant-numeric: tabular-nums; min-width: 5ch; }
+  .meta { display: grid; gap: var(--s-1); justify-items: end; text-align: right; }
+  .meta span { white-space: nowrap; font: var(--t-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  /* phone, portrait: map on top, the two panels side by side under it (M-1) */
+  @media (max-width: 720px) and (min-height: 501px) {
+    header { padding: var(--s-3) var(--s-4); gap: var(--s-2); }
+    main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; padding: var(--s-2) var(--s-3); gap: var(--s-2); }
+    .map, .side { grid-column: 1; }
+    .side { grid-template-columns: 1fr 1fr; grid-template-rows: none; gap: var(--s-2); }
+    .panel { padding: var(--s-3); gap: var(--s-2); }
+    .fields { grid-template-columns: 1fr 1fr; }
+    footer { grid-template-columns: repeat(3, 1fr); gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-4); }
+    footer .gap, .meta { display: none; }
+  }
+  /* landscape phone: answer to height (W-5) */
+  @media (max-height: 500px) {
+    header { padding-block: var(--s-2); }
+    h1 { font-size: var(--t-md); }
+    main { padding-block: var(--s-2); gap: var(--s-2); }
+    .panel { padding: var(--s-2) var(--s-3); gap: var(--s-2); }
+    footer { display: none; }
+    body { grid-template-rows: auto 1fr; }
+    .map { grid-column: span 6; }
+    .side { grid-column: span 6; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+    .fields { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<header>
+  <div class="title">
+    <span class="eyebrow">HRTF sensor · <a href="index.html">3D head</a></span>
+    <h1>Ambisonic Scene</h1>
+  </div>
+  <div class="status" id="status" data-state="idle" role="status" aria-live="polite">
+    <span class="lamp" aria-hidden="true"></span><span class="label" id="statusText">Not connected</span>
+  </div>
+  <div class="actions">
+    <button class="primary" id="sound" aria-pressed="false">Sound on</button>
+    <button id="connect">Connect</button>
+    <button id="demo" aria-pressed="false">Demo</button>
+    <button id="recenter" title="Look straight ahead, then press (or press BOOT on the sensor). Key: R">Recenter</button>
+  </div>
+</header>
+
+<main>
+  <div class="map" id="map">
+    <canvas id="stage" tabindex="0" aria-label="Scene map, north up. Drag sounds or the listener; arrow keys move the selected sound (shift: 1 m)."></canvas>
+    <div class="notice" id="notice" role="status">
+      <span class="eyebrow" id="noticeTitle"></span>
+      <p id="noticeText"></p>
+    </div>
+  </div>
+  <div class="side">
+    <section class="panel" aria-labelledby="sceneTitle">
+      <h2 id="sceneTitle"><span>Scene</span></h2>
+      <div class="row">
+        <label class="file">Add sound<input type="file" id="files" accept="audio/*" multiple></label>
+        <div class="field"><input type="range" id="master" min="-30" max="6" step="0.5" value="0" data-default="0" aria-label="Master level"><output id="masterOut"></output><span class="label">Master</span></div>
+      </div>
+      <div class="fields">
+        <label class="num"><span class="label">Order</span>
+          <select id="order"><option value="1">1st</option><option value="2">2nd</option><option value="3" selected>3rd</option></select></label>
+        <label class="num"><span class="label">Width m</span><input type="number" id="sizeW" min="4" max="500" step="1" value="20"></label>
+        <label class="num"><span class="label">Depth m</span><input type="number" id="sizeD" min="4" max="500" step="1" value="20"></label>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="objTitle" id="objPanel">
+      <h2 id="objTitle"><span class="swatch" id="objSwatch" hidden></span><span id="objName">Sound</span></h2>
+      <p class="empty" id="objEmpty">Select a sound on the map, or add one.</p>
+      <div id="objControls" hidden>
+        <div class="row">
+          <button id="objPlay" aria-pressed="false">Play</button>
+          <button id="objLoop" aria-pressed="true">Loop</button>
+          <div class="field"><input type="range" id="objGain" min="-40" max="6" step="0.5" value="0" data-default="0" aria-label="Sound level"><output id="objGainOut"></output><span class="label">Level</span></div>
+        </div>
+        <div class="fields">
+          <label class="num"><span class="label">East m</span><input type="number" id="objE" step="0.1"></label>
+          <label class="num"><span class="label">North m</span><input type="number" id="objN" step="0.1"></label>
+          <label class="num"><span class="label">Height m</span><input type="number" id="objH" step="0.1" min="-5" max="20"></label>
+        </div>
+        <div class="row"><button id="objRemove">Remove</button></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="read"><span class="label">Yaw</span><output id="yaw">—</output></div>
+  <div class="read"><span class="label">Pitch</span><output id="pitch">—</output></div>
+  <div class="read"><span class="label" id="distance">To sound</span><output id="bearing">—</output></div>
+  <div class="gap"></div>
+  <div class="meta">
+    <span id="rate">— Hz · — loss</span>
+    <span id="engine">engine off</span>
+  </div>
+</footer>
+
+<script type="module">
+import * as THREE from "three";
+import { createTracker } from "./tracker.js";
+import { knob } from "./knob.js";
+const $ = (id) => document.getElementById(id);
+const dB = (v) => Math.pow(10, v / 20);
+const fmtDb = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + " dB";
+const fmtDeg = (v) => ((v < 0 ? "−" : "+") + Math.abs(v).toFixed(0)).padStart(4, " ") + "°";
+
+// ---------- scene state (map frame: e = east, n = north, h = height, metres; listener faces north at Recenter) ----------
+// Engine frame is AmbiX: x = north, y = west, z = up.
+const MAX = 32;
+const scene = { w: 20, d: 20, listener: { e: 0, n: 0 }, objects: [] };   // object: { id, name, e, n, h, gainDb, loop, playing, samples, state }
+let selected = null, trackerNotice = null, flash = null;   // flash: a one-off error notice, cleared on the next map interaction
+const toEngine = (e, n, h) => ({ x: n, y: -e, z: h });
+
+// ---------- audio ----------
+let ctx = null, node = null, wasm = null, engineError = null;
+async function startAudio() {
+  try {
+    ctx ??= new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });   // the HRIRs are 48 kHz
+    await ctx.resume();
+    wasm ??= await (await fetch("ambi.wasm")).arrayBuffer();
+    await ctx.audioWorklet.addModule("ambi-worklet.js");
+    await buildNode();
+  } catch (err) { engineError = String(err.message || err); }
+  refresh();
+}
+async function buildNode() {        // also on an order change: a new engine, then the whole scene re-sent
+  node?.disconnect();
+  node = new AudioWorkletNode(ctx, "ambi-scene", { numberOfInputs: 0, outputChannelCount: [2],
+    processorOptions: { wasm: wasm.slice(0), order: +$("order").value } });
+  node.port.onmessage = ({ data: m }) => { if (m.type === "error") { engineError = m.message; refresh(); } };
+  node.connect(ctx.destination);
+  send({ type: "master", gain: dB(+$("master").value) });
+  sendListener(); sendHead();
+  for (const o of scene.objects) { if (o.samples) send({ type: "buffer", id: o.id, samples: o.samples }); sendObject(o); }
+}
+const send = (m) => node?.port.postMessage(m);
+const sendObject = (o) => send({ type: "object", id: o.id, ...toEngine(o.e, o.n, o.h), gain: dB(o.gainDb), flags: (o.loop ? 1 : 0) | (o.playing && o.samples ? 2 : 0) });
+const sendListener = () => send({ type: "listener", ...toEngine(scene.listener.e, scene.listener.n, 0) });
+$("sound").onclick = async () => {
+  if (ctx?.state === "running" && node) { await ctx.suspend(); refresh(); return; }
+  await startAudio();
+};
+
+// ---------- head ----------
+const tracker = createTracker({ state: (state, text, notice) => {
+  $("status").dataset.state = state; $("statusText").textContent = text;
+  $("connect").textContent = tracker.wanted ? "Disconnect" : "Connect";
+  $("demo").setAttribute("aria-pressed", String(tracker.demoOn));
+  trackerNotice = state === "error" || notice?.[0] === "Still trying" ? notice : null;
+  refresh();
+}, data: () => sendHead() });
+if (tracker.noBluetooth) $("connect").disabled = true;
+$("connect").onclick = tracker.toggle; $("demo").onclick = tracker.demo; $("recenter").onclick = tracker.recenter;
+addEventListener("keydown", (e) => { if ((e.key === "r" || e.key === "R") && !e.target.matches("input")) tracker.recenter(); });
+
+const q3 = new THREE.Quaternion();
+const head = { w: 1, x: 0, y: 0, z: 0 };   // AmbiX frame, head → world
+function sendHead() {
+  if (tracker.hasData) {
+    tracker.pose(q3);   // three: +Z forward, +X left, +Y up  →  AmbiX x = z3, y = x3, z = y3 (cyclic, proper)
+    Object.assign(head, { w: q3.w, x: q3.z, y: q3.x, z: q3.y });
+  } else Object.assign(head, { w: 1, x: 0, y: 0, z: 0 });
+  send({ type: "head", ...head });
+}
+function rotate(q, v) {   // v rotated by quaternion q (AmbiX)
+  const { w, x, y, z } = q, tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
+  return [v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx)];
+}
+
+// ---------- objects ----------
+async function addFiles(files, at) {
+  if (!ctx) await startAudio();
+  for (const file of files) {
+    const free = [...Array(MAX).keys()].find((i) => !scene.objects.some((o) => o.id === i));
+    if (free === undefined) { flash = ["Scene is full", `${MAX} sounds is the most one scene can hold.`]; break; }
+    const k = scene.objects.length;   // new sounds land on an arc 3 m ahead of the listener
+    const ang = ((k % 5) - 2) * 0.45, L = scene.listener;
+    const o = { id: free, name: file.name.replace(/\.[^.]+$/, ""), gainDb: 0, loop: true, playing: true, samples: null, state: "loading",
+      e: at ? at.e : L.e + 3 * Math.sin(ang), n: at ? at.n : L.n + 3 * Math.cos(ang), h: 0 };
+    clamp(o); scene.objects.push(o); select(o); refresh();
+    try {
+      const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+      const mono = new Float32Array(buf.length);   // ponytail: stereo files are summed to mono (a point source); spread pairs later if wanted
+      for (let c = 0; c < buf.numberOfChannels; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < mono.length; i++) mono[i] += ch[i] / buf.numberOfChannels; }
+      o.samples = mono; o.state = "ok";
+      send({ type: "buffer", id: o.id, samples: mono }); sendObject(o);
+    } catch {
+      o.state = "error";
+      flash = ["Couldn't read that file", `<strong>${file.name}</strong> isn't audio this browser can decode. WAV, MP3 and M4A work everywhere.`];
+    }
+    refresh();
+  }
+}
+$("files").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
+function clamp(p) { p.e = Math.max(-scene.w / 2, Math.min(scene.w / 2, p.e)); p.n = Math.max(-scene.d / 2, Math.min(scene.d / 2, p.n)); }
+function select(o) { selected = o; refresh(); }
+function removeObject(o) {
+  send({ type: "object", id: o.id, x: 0, y: 0, z: 0, gain: 0, flags: 0 });   // fades over one block, then the buffer goes
+  setTimeout(() => send({ type: "buffer", id: o.id, samples: new Float32Array(0) }), 50);
+  scene.objects.splice(scene.objects.indexOf(o), 1);
+  select(null);
+}
+
+// ---------- panels ----------
+const paintMaster = knob($("master")), paintGain = knob($("objGain"));
+$("master").oninput = (e) => { $("masterOut").textContent = fmtDb(+e.target.value); send({ type: "master", gain: dB(+e.target.value) }); };
+$("master").oninput({ target: $("master") });
+$("order").onchange = () => node && buildNode();
+for (const [id, key] of [["sizeW", "w"], ["sizeD", "d"]]) $(id).onchange = (e) => {
+  scene[key] = Math.max(4, Math.min(500, +e.target.value || 20)); e.target.value = scene[key];
+  for (const p of [scene.listener, ...scene.objects]) clamp(p);
+  sendListener(); scene.objects.forEach(sendObject); refresh();
+};
+const withSel = (f) => (e) => { if (selected) { f(selected, e); sendObject(selected); refresh(); } };
+$("objPlay").onclick = withSel((o) => { o.playing = !o.playing; if (o.playing && !o.loop) send({ type: "seek", id: o.id, frame: 0 }); });
+$("objLoop").onclick = withSel((o) => { o.loop = !o.loop; });
+$("objGain").oninput = withSel((o, e) => { o.gainDb = +e.target.value; });
+for (const [id, key] of [["objE", "e"], ["objN", "n"], ["objH", "h"]]) $(id).onchange = withSel((o, e) => { o[key] = +e.target.value || 0; clamp(o); });
+$("objRemove").onclick = () => selected && removeObject(selected);
+
+const colour = (o) => `var(--rel-${(o.id % 6) + 1})`;
+function refresh() {
+  const o = selected, running = ctx?.state === "running" && node && !engineError;
+  $("sound").textContent = running ? "Sound off" : "Sound on";
+  $("sound").setAttribute("aria-pressed", String(!!running));
+  $("sound").classList.toggle("primary", !running);
+  $("engine").textContent = engineError ? `engine error: ${engineError}` : running ? `order ${$("order").value} · ${ctx.sampleRate / 1000} kHz · ${((ctx.baseLatency + (ctx.outputLatency || 0)) * 1000).toFixed(0)} ms out` : "engine off";
+  $("objControls").hidden = !o; $("objEmpty").hidden = !!o; $("objSwatch").hidden = !o;
+  $("objName").textContent = o ? `${o.id + 1} · ${o.name}${o.state === "loading" ? " — decoding…" : o.state === "error" ? " — unreadable" : ""}` : "Sound";
+  if (o) {
+    $("objSwatch").style.background = colour(o);
+    $("objPlay").textContent = o.playing ? "Stop" : "Play"; $("objPlay").setAttribute("aria-pressed", String(o.playing));
+    $("objLoop").setAttribute("aria-pressed", String(o.loop));
+    $("objGain").value = o.gainDb; paintGain(); $("objGainOut").textContent = fmtDb(o.gainDb);
+    for (const [id, key] of [["objE", "e"], ["objN", "n"], ["objH", "h"]]) if (document.activeElement !== $(id)) $(id).value = o[key].toFixed(1);
+  }
+  // one notice, most important first: errors, then why it's silent, then what to do in an empty scene
+  const n = flash || trackerNotice
+    || (engineError && ["Sound engine stopped", `${engineError}. Reload the page; if it repeats, the browser can't run the engine.`])
+    || (!running && ["Sound is off", "Press <strong>Sound on</strong> — browsers only start audio after a click."])
+    || (!scene.objects.length && ["Empty scene", "Drop audio files on the map, or press <strong>Add sound</strong>. Put headphones on."]);
+  $("notice").hidden = !n;
+  if (n) { $("noticeTitle").textContent = n[0]; $("noticeText").innerHTML = n[1]; }
+}
+
+// ---------- map ----------
+const canvas = $("stage"), g = canvas.getContext("2d");
+const tok = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let view = { s: 1, cx: 0, cy: 0 };
+function layout() {
+  const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio, 2);
+  const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  view = { s: Math.min(r.width / (scene.w + 2), r.height / (scene.d + 2)), cx: r.width / 2, cy: r.height / 2 };
+}
+const px = (e, n) => [view.cx + e * view.s, view.cy - n * view.s];
+const m = (x, y) => ({ e: (x - view.cx) / view.s, n: (view.cy - y) / view.s });
+
+function draw() {
+  const r = canvas.getBoundingClientRect();
+  layout();   // cheap; follows resizes and scene-size changes without a second code path
+  g.clearRect(0, 0, r.width, r.height);
+  const [x0, y0] = px(-scene.w / 2, scene.d / 2), [x1, y1] = px(scene.w / 2, -scene.d / 2);
+  g.fillStyle = tok("--sunk"); g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  // grid: every metre when there is room, every 5 m stronger
+  g.lineWidth = 1;
+  for (const [step, col] of [[1, "--panel"], [5, "--hairline"]]) {
+    if (step * view.s < 8) continue;
+    g.strokeStyle = tok(col); g.beginPath();
+    for (let e = Math.ceil(-scene.w / 2 / step) * step; e <= scene.w / 2; e += step) { const [x] = px(e, 0); g.moveTo(x, y0); g.lineTo(x, y1); }
+    for (let n = Math.ceil(-scene.d / 2 / step) * step; n <= scene.d / 2; n += step) { const [, y] = px(0, n); g.moveTo(x0, y); g.lineTo(x1, y); }
+    g.stroke();
+  }
+  g.strokeStyle = tok("--dim"); g.lineWidth = 1.5; g.strokeRect(x0, y0, x1 - x0, y1 - y0);   // the borders
+  g.font = `${parseFloat(tok("--t-xs")) * parseFloat(getComputedStyle(document.documentElement).fontSize)}px ${tok("--font-mono")}`; g.fillStyle = tok("--faint"); g.textAlign = "center"; g.textBaseline = "bottom";
+  g.fillText(`N · ${scene.w} × ${scene.d} m`, (x0 + x1) / 2, y0 - 4);
+
+  // listener + where the head looks: a 60° cone along the head's forward direction
+  const [lx, ly] = px(scene.listener.e, scene.listener.n);
+  const f = rotate(head, [1, 0, 0]), yaw = Math.atan2(f[1], f[0]);   // AmbiX: + = left of north
+  const a = -Math.PI / 2 - yaw, R = Math.max(40, 2.5 * view.s);       // canvas angle: north is up
+  g.globalAlpha = 0.22; g.fillStyle = tok("--lamp");
+  g.beginPath(); g.moveTo(lx, ly); g.arc(lx, ly, R, a - Math.PI / 6, a + Math.PI / 6); g.closePath(); g.fill();
+  g.globalAlpha = 1;
+  g.strokeStyle = tok("--lamp"); g.lineWidth = 2; g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx + Math.cos(a) * R * 0.8, ly + Math.sin(a) * R * 0.8); g.stroke();
+  g.fillStyle = tok("--ink"); g.beginPath(); g.arc(lx, ly, 7, 0, 2 * Math.PI); g.fill();
+
+  for (const o of scene.objects) {
+    const [x, y] = px(o.e, o.n);
+    g.globalAlpha = o.playing && o.state === "ok" ? 1 : 0.45;
+    g.fillStyle = tok(`--rel-${(o.id % 6) + 1}`);
+    g.beginPath(); g.arc(x, y, 10, 0, 2 * Math.PI); g.fill();
+    if (o.state !== "ok") { g.setLineDash([3, 3]); g.strokeStyle = tok("--ink"); g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); }
+    g.globalAlpha = 1;
+    if (o === selected) { g.strokeStyle = tok("--ink"); g.lineWidth = 2; g.beginPath(); g.arc(x, y, 14, 0, 2 * Math.PI); g.stroke(); }
+    g.fillStyle = tok("--sunk"); g.textBaseline = "middle"; g.fillText(o.id + 1, x, y + 1);
+    g.fillStyle = tok("--dim"); g.textBaseline = "top"; g.fillText(o.name.slice(0, 18), x, y + 16);
+  }
+
+  // readouts
+  if (tracker.hasData) {
+    const deg = 180 / Math.PI, pitch = Math.asin(Math.max(-1, Math.min(1, f[2])));
+    $("yaw").textContent = fmtDeg(yaw * deg); $("pitch").textContent = fmtDeg(pitch * deg);
+  } else { $("yaw").textContent = $("pitch").textContent = "—"; }
+  if (selected) {   // where the selected sound is, relative to where you look (+ = to your left)
+    const de = selected.e - scene.listener.e, dn = selected.n - scene.listener.n, toObj = Math.atan2(-de, dn);
+    let rel = (toObj - yaw) * 180 / Math.PI; rel = ((rel + 540) % 360) - 180;
+    $("bearing").textContent = fmtDeg(rel);
+    $("distance").textContent = `To sound · ${Math.hypot(de, dn).toFixed(1)} m`;
+  } else { $("bearing").textContent = "—"; $("distance").textContent = "To sound"; }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+setInterval(() => { $("rate").textContent = `${tracker.rate} Hz · ${tracker.loss === null ? "—" : tracker.loss.toFixed(1)}% loss`; }, 1000);
+
+// drag sounds and the listener (W-4: record the drag before capturing)
+let drag = null;
+canvas.addEventListener("pointerdown", (e) => {
+  flash = null;
+  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const hit = [...scene.objects].reverse().find((o) => { const [ox, oy] = px(o.e, o.n); return Math.hypot(ox - x, oy - y) < 16; });
+  const [lx, ly] = px(scene.listener.e, scene.listener.n);
+  drag = hit || (Math.hypot(lx - x, ly - y) < 16 ? scene.listener : null);
+  select(hit || (drag ? selected : null));
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const r = canvas.getBoundingClientRect();
+  Object.assign(drag, m(e.clientX - r.left, e.clientY - r.top)); clamp(drag);
+  drag === scene.listener ? sendListener() : sendObject(drag);
+  if (drag === selected) refresh();
+});
+const endDrag = () => { drag = null; };
+canvas.addEventListener("pointerup", endDrag); canvas.addEventListener("pointercancel", endDrag);
+canvas.addEventListener("keydown", (e) => {
+  const d = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+  if (!d || !selected) return;
+  const step = e.shiftKey ? 1 : 0.25;
+  selected.e += d[0] * step; selected.n += d[1] * step; clamp(selected); sendObject(selected); refresh(); e.preventDefault();
+});
+// drop files on the map: the sound lands where it was dropped
+const mapEl = $("map");
+mapEl.addEventListener("dragover", (e) => { e.preventDefault(); mapEl.classList.add("drop"); });
+mapEl.addEventListener("dragleave", () => mapEl.classList.remove("drop"));
+mapEl.addEventListener("drop", (e) => {
+  e.preventDefault(); mapEl.classList.remove("drop");
+  const r = canvas.getBoundingClientRect(), files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("audio/") || /\.(wav|mp3|m4a|aac|ogg|flac|aif+)$/i.test(f.name));
+  if (files.length) addFiles(files, m(e.clientX - r.left, e.clientY - r.top));
+});
+refresh();
+</script>
+</body>
+</html>
