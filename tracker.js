@@ -106,7 +106,7 @@ export function createTracker(on = {}) {
       t.mode = "ble"; attempt = 0; t.canCalibrate = true;
       emit("connecting", "Waiting for data…");
     } catch (err) {
-      retry(err.message);
+      retry(err?.message || err?.name || String(err));   // Bluefy (iOS) rejects with errors that have no message
     } finally { linking = false; }
   }
 
@@ -117,7 +117,9 @@ export function createTracker(on = {}) {
     if (!t.wanted) return;
     const wait = Math.min(1000 * attempt, 5000);
     emit("connecting", `Reconnecting in ${wait / 1000} s…`, attempt >= 4 ? ["Still trying",
-      `${why}. Check the sensor is on. If this keeps failing, Windows' Bluetooth chip is stuck: in <strong>Device Manager → Bluetooth</strong>, disable and re-enable the adapter (switching Bluetooth off and on is not enough).`] : null);
+      `${why}. Check the sensor is on (LED blinking). ` + (/Windows/.test(navigator.userAgent)
+        ? "If this keeps failing, Windows' Bluetooth chip is stuck: in <strong>Device Manager → Bluetooth</strong>, disable and re-enable the adapter (switching Bluetooth off and on is not enough)."
+        : "If this keeps failing, close the browser app completely and open the page again.")] : null);
     retryTimer = setTimeout(link, wait);
   }
 
