@@ -127,6 +127,12 @@
   .meta { display: grid; gap: var(--s-1); justify-items: end; text-align: right; }
   .meta span { white-space: nowrap; font: var(--t-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; }
 
+  body[data-place="gazhane"] .gridonly, body:not([data-place="gazhane"]) .gps { display: none; }
+  .gps { grid-column: span 2; }
+  #sceneFields { grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr)); }
+  .num select, .num button { padding-inline: var(--s-2); min-width: 0; letter-spacing: 0.06em; }
+  #objControls { display: grid; gap: var(--s-3); }
+  #objControls[hidden], .num[hidden] { display: none; }
   .tabs { display: none; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
   button[aria-selected="true"] { border-color: var(--lamp); color: var(--lamp); }
 
@@ -168,6 +174,7 @@
     .map { grid-column: span 6; }
     .side { grid-column: span 6; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
     .fields { grid-template-columns: 1fr 1fr; }
+    #objPanel .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 </style>
 <script type="importmap">
@@ -212,11 +219,14 @@
         <label class="file">Add sound<input type="file" id="files" multiple><!-- no accept filter: iOS greys out WAV/MP3 under accept="audio/*"; non-audio files get the "Couldn't read" notice --> </label>
         <div class="field"><input type="range" id="master" min="-30" max="6" step="0.5" value="0" data-default="0" aria-label="Master level"><output id="masterOut"></output><span class="label">Master</span></div>
       </div>
-      <div class="fields">
+      <div class="fields" id="sceneFields">
+        <label class="num"><span class="label">Place</span>
+          <select id="place"><option value="grid">Grid</option><option value="gazhane">Gazhane</option></select></label>
         <label class="num"><span class="label">Order</span>
           <select id="order"><option value="1">1st</option><option value="2">2nd</option><option value="3" selected>3rd</option></select></label>
-        <label class="num"><span class="label">Width m</span><input type="number" id="sizeW" min="4" max="500" step="1" value="20"></label>
-        <label class="num"><span class="label">Depth m</span><input type="number" id="sizeD" min="4" max="500" step="1" value="20"></label>
+        <label class="num gridonly"><span class="label">Width m</span><input type="number" id="sizeW" min="4" max="500" step="1" value="20"></label>
+        <label class="num gridonly"><span class="label">Depth m</span><input type="number" id="sizeD" min="4" max="500" step="1" value="20"></label>
+        <div class="num gps"><span class="label">Listener</span><button id="gps" aria-pressed="false" title="Your position from the phone's GPS moves the listener">GPS</button></div>
       </div>
     </section>
     <section class="panel" aria-labelledby="objTitle" id="objPanel">
@@ -233,6 +243,12 @@
           <label class="num"><span class="label">East m</span><input type="number" id="objE" step="0.1"></label>
           <label class="num"><span class="label">North m</span><input type="number" id="objN" step="0.1"></label>
           <label class="num"><span class="label">Height m</span><input type="number" id="objH" step="0.1" min="-5" max="20"></label>
+        </div>
+        <div class="fields">
+          <label class="num"><span class="label">Kind</span>
+            <select id="objKind"><option value="point">Point</option><option value="zone">Zone</option><option value="route">Route</option></select></label>
+          <label class="num"><span class="label" id="objRLabel">Reach m</span><input type="number" id="objR" step="1" min="1" max="500"></label>
+          <div class="num" id="objDrawCell"><span class="label">Route</span><button id="objDraw" aria-pressed="false">Draw</button></div>
         </div>
       </div>
     </section>
@@ -255,6 +271,7 @@ import * as THREE from "three";
 import { createTracker } from "./tracker.js";
 import { knob } from "./knob.js";
 import { createHead } from "./head3d.js";
+import { GAZHANE, toLocal, toLatLon, place, compassOnce } from "./walk.js";
 const $ = (id) => document.getElementById(id);
 const dB = (v) => Math.pow(10, v / 20);
 const fmtDb = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + " dB";
@@ -263,7 +280,10 @@ const fmtDeg = (v) => ((v < 0 ? "−" : "+") + Math.abs(v).toFixed(0)).padStart(
 // ---------- scene state (map frame: e = east, n = north, h = height, metres; listener faces north at Recenter) ----------
 // Engine frame is AmbiX: x = north, y = west, z = up.
 const MAX = 32;
-const scene = { w: 20, d: 20, listener: { e: 0, n: 0 }, objects: [] };   // object: { id, name, e, n, h, gainDb, loop, playing, samples, state }
+const scene = { w: 20, d: 20, place: null, listener: { e: 0, n: 0 }, objects: [] };   // object: { id, name, kind, e, n, h, r, route, gainDb, loop, playing, samples, state }
+// place: null = the plain grid; GAZHANE = a real place, metres from its centre, listener from GPS (or dragged)
+let drawing = null, oldRoute = null;   // the route being drawn, and what it was before
+let gpsId = null, gps = null, tPrev = performance.now();   // gps: { e, n, acc, far } in place metres
 let selected = null, trackerNotice = null, flash = null;   // flash: a one-off error notice, cleared on the next map interaction
 const toEngine = (e, n, h) => ({ x: n, y: -e, z: h });
 
@@ -290,8 +310,11 @@ async function buildNode() {        // also on an order change: a new engine, th
   for (const o of scene.objects) { if (o.samples) send({ type: "buffer", id: o.id, samples: o.samples }); sendObject(o); }
 }
 const send = (m) => node?.port.postMessage(m);
-const sendObject = (o) => send({ type: "object", id: o.id, ...toEngine(o.e, o.n, o.h), gain: dB(o.gainDb), flags: (o.loop ? 1 : 0) | (o.playing && o.samples ? 2 : 0) });
-const sendListener = () => send({ type: "listener", ...toEngine(scene.listener.e, scene.listener.n, 0) });
+function sendObject(o) {   // on the grid a point is the raw position (engine 1/r); otherwise walk.js places it around the listener
+  const p = o.kind === "point" && !scene.place ? { e: o.e, n: o.n, h: o.h, gain: 1 } : place(o, scene.listener);
+  send({ type: "object", id: o.id, ...toEngine(p.e, p.n, p.h), gain: dB(o.gainDb) * p.gain, flags: (o.loop ? 1 : 0) | (o.playing && o.samples ? 2 : 0) });
+}
+function sendListener() { send({ type: "listener", ...toEngine(scene.listener.e, scene.listener.n, 0) }); scene.objects.forEach(sendObject); }
 $("sound").onclick = async () => {
   if (ctx?.state === "running" && node) { await ctx.suspend(); refresh(); return; }
   await startAudio();
@@ -308,8 +331,18 @@ const tracker = createTracker({ state: (state, text, notice) => {
 if (tracker.noBluetooth) $("connect").disabled = true;
 try { createHead($("headView"), tracker, { inset: true, onMissing: () => { $("headInset").hidden = true; } }); }
 catch { $("headInset").hidden = true; }   // no WebGL: the map still works, just without the head
-$("connect").onclick = tracker.toggle; $("demo").onclick = tracker.demo; $("recenter").onclick = tracker.recenter;
-addEventListener("keydown", (e) => { if ((e.key === "r" || e.key === "R") && !e.target.matches("input")) tracker.recenter(); });
+// At a real place the Recenter direction must be a compass direction: the phone's compass, read at the press, says which.
+let north = 0;   // radians clockwise from north that "straight ahead" pointed at Recenter
+async function recenter() {
+  tracker.recenter();
+  if (!scene.place) return;
+  const h = await compassOnce();
+  north = h === null ? 0 : h * Math.PI / 180;
+  flash = h === null ? ["No compass", "Couldn't read the phone's compass, so straight ahead counts as north. Face north when you press <strong>Recenter</strong>."] : null;
+  sendHead(); refresh();
+}
+$("connect").onclick = tracker.toggle; $("demo").onclick = tracker.demo; $("recenter").onclick = recenter;
+addEventListener("keydown", (e) => { if ((e.key === "r" || e.key === "R") && !e.target.matches("input")) recenter(); });
 
 const q3 = new THREE.Quaternion();
 const head = { w: 1, x: 0, y: 0, z: 0 };   // AmbiX frame, head → world
@@ -318,6 +351,10 @@ function sendHead() {
     tracker.pose(q3);   // three: +Z forward, +X left, +Y up  →  AmbiX x = z3, y = x3, z = y3 (cyclic, proper)
     Object.assign(head, { w: q3.w, x: q3.z, y: q3.x, z: q3.y });
   } else Object.assign(head, { w: 1, x: 0, y: 0, z: 0 });
+  if (north) {   // turn the whole head frame by −north about up (AmbiX + = counter-clockwise)
+    const c = Math.cos(-north / 2), s = Math.sin(-north / 2), { w, x, y, z } = head;
+    Object.assign(head, { w: c * w - s * z, x: c * x - s * y, y: c * y + s * x, z: c * z + s * w });
+  }
   send({ type: "head", ...head });
 }
 function rotate(q, v) {   // v rotated by quaternion q (AmbiX)
@@ -331,10 +368,11 @@ async function addFiles(files, at) {
   for (const file of files) {
     const free = [...Array(MAX).keys()].find((i) => !scene.objects.some((o) => o.id === i));
     if (free === undefined) { flash = ["Scene is full", `${MAX} sounds is the most one scene can hold.`]; break; }
-    const k = scene.objects.length;   // new sounds land on an arc 3 m ahead of the listener
-    const ang = ((k % 5) - 2) * 0.45, L = scene.listener;
-    const o = { id: free, name: file.name.replace(/\.[^.]+$/, ""), gainDb: 0, loop: true, playing: true, samples: null, state: "loading",
-      e: at ? at.e : L.e + 3 * Math.sin(ang), n: at ? at.n : L.n + 3 * Math.cos(ang), h: 0 };
+    const k = scene.objects.length;   // new sounds land on an arc ahead of the listener: 3 m on the grid, 20 m at a place
+    const ang = ((k % 5) - 2) * 0.45, L = scene.listener, R = scene.place ? 20 : 3;
+    const o = { id: free, name: file.name.replace(/\.[^.]+$/, ""), kind: "point", r: scene.place ? 40 : 10, route: null,
+      gainDb: 0, loop: true, playing: true, samples: null, state: "loading",
+      e: at ? at.e : L.e + R * Math.sin(ang), n: at ? at.n : L.n + R * Math.cos(ang), h: 0 };
     clamp(o); scene.objects.push(o); select(o); refresh();
     try {
       const buf = await ctx.decodeAudioData(await file.arrayBuffer());
@@ -351,7 +389,7 @@ async function addFiles(files, at) {
 }
 $("files").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
 function clamp(p) { p.e = Math.max(-scene.w / 2, Math.min(scene.w / 2, p.e)); p.n = Math.max(-scene.d / 2, Math.min(scene.d / 2, p.n)); }
-function select(o) { selected = o; if (o) tab("sound"); refresh(); }
+function select(o) { if (drawing && o !== drawing) endDraw(); selected = o; if (o) tab("sound"); refresh(); }
 function tab(t) {   // phone portrait shows one panel at a time ("none" = folded, map only); elsewhere both stay visible and this is inert
   document.body.dataset.tab = t;
   $("tabScene").setAttribute("aria-selected", String(t === "scene")); $("tabSound").setAttribute("aria-selected", String(t === "sound"));
@@ -380,6 +418,23 @@ $("objLoop").onclick = withSel((o) => { o.loop = !o.loop; });
 $("objGain").oninput = withSel((o, e) => { o.gainDb = +e.target.value; });
 for (const [id, key] of [["objE", "e"], ["objN", "n"], ["objH", "h"]]) $(id).onchange = withSel((o, e) => { o[key] = +e.target.value || 0; clamp(o); });
 $("objRemove").onclick = () => selected && removeObject(selected);
+$("objKind").onchange = withSel((o, e) => {
+  o.kind = e.target.value;
+  o.r = { point: scene.place ? 40 : 10, zone: scene.place ? 15 : 3, route: scene.place ? 4 : 1 }[o.kind];
+  if (o.kind === "route" && !o.route) o.route = [[o.e, o.n], [o.e + (scene.place ? 40 : 6), o.n]];
+});
+$("objR").onchange = withSel((o, e) => { const v = Math.max(1, Math.min(500, +e.target.value || 1)); o.r = o.kind === "route" ? v / 2 : v; });
+// Draw a route: each tap on the map adds a corner; press Done to finish (fewer than 2 corners keeps the old route)
+function endDraw() {
+  if (drawing && drawing.route.length < 2) { drawing.route = oldRoute; [drawing.e, drawing.n] = oldRoute[0]; }
+  if (drawing) sendObject(drawing);
+  drawing = null; refresh();
+}
+$("objDraw").onclick = () => {
+  if (drawing) return endDraw();
+  if (!selected || selected.kind !== "route") return;
+  drawing = selected; oldRoute = selected.route; selected.route = []; refresh();
+};
 
 const colour = (o) => `var(--rel-${(o.id % 6) + 1})`;
 function refresh() {
@@ -396,10 +451,20 @@ function refresh() {
     $("objLoop").setAttribute("aria-pressed", String(o.loop));
     $("objGain").value = o.gainDb; paintGain(); $("objGainOut").textContent = fmtDb(o.gainDb);
     for (const [id, key] of [["objE", "e"], ["objN", "n"], ["objH", "h"]]) if (document.activeElement !== $(id)) $(id).value = o[key].toFixed(1);
+    $("objKind").value = o.kind; $("objH").disabled = o.kind !== "point";
+    $("objRLabel").textContent = { point: "Reach m", zone: "Radius m", route: "Width m" }[o.kind];
+    $("objR").disabled = o.kind === "point" && !scene.place;   // a grid point fades by distance in the engine
+    if (document.activeElement !== $("objR")) $("objR").value = Math.round(o.kind === "route" ? o.r * 2 : o.r);
+    $("objDrawCell").hidden = o.kind !== "route";
+    $("objDraw").textContent = drawing ? "Done" : "Draw"; $("objDraw").setAttribute("aria-pressed", String(!!drawing));
   }
+  $("gps").textContent = gps ? `GPS ±${Math.round(gps.acc)} m` : gpsId !== null ? "GPS …" : "GPS";
+  $("gps").setAttribute("aria-pressed", String(gpsId !== null));
   // one notice, most important first: errors, then why it's silent, then what to do in an empty scene
   const n = flash || trackerNotice
     || (engineError && ["Sound engine stopped", `${engineError}. Reload the page; if it repeats, the browser can't run the engine.`])
+    || (drawing && ["Drawing a route", "Tap the map to add corners, then press <strong>Done</strong>."])
+    || (gps?.far && ["Far from " + scene.place.name, `GPS puts you ${(Math.hypot(gps.e, gps.n) / 1000).toFixed(1)} km away. Drag the listener to try it here; on site it follows you.`])
     || (!running && ["Sound is off", "Press <strong>Sound on</strong> — browsers only start audio after a click."])
     || (!scene.objects.length && ["Empty scene", matchMedia("(pointer: coarse)").matches
         ? "Press <strong>Add sound</strong> to pick audio files. Put headphones on."
@@ -422,15 +487,73 @@ function layout() {
 const px = (e, n) => [view.cx + e * view.s, view.cy - n * view.s];
 const m = (x, y) => ({ e: (x - view.cx) / view.s, n: (view.cy - y) / view.s });
 
+// A real place: satellite tiles (Esri World Imagery, as in Fieldscape), dimmed, under the place's outline
+const tiles = new Map();
+function drawPlace(P, x0, y0, x1, y1) {
+  const dpr = Math.min(devicePixelRatio, 2);
+  const z = Math.max(15, Math.min(19, Math.round(Math.log2(156543.03 * Math.cos(P.lat * Math.PI / 180) * view.s * dpr))));   // ~1 tile pixel per screen pixel
+  const N = 2 ** z, X = (lon) => (lon + 180) / 360 * N;
+  const Y = (lat) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * N; };
+  const lon = (x) => x / N * 360 - 180, lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / N))) * 180 / Math.PI;
+  const nw = toLatLon(P, -scene.w / 2, scene.d / 2), se = toLatLon(P, scene.w / 2, -scene.d / 2);
+  g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip();
+  for (let tx = Math.floor(X(nw.lon)); tx <= Math.floor(X(se.lon)); tx++) for (let ty = Math.floor(Y(nw.lat)); ty <= Math.floor(Y(se.lat)); ty++) {
+    const key = `${z}/${tx}/${ty}`; let img = tiles.get(key);
+    if (!img) { img = new Image(); img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`; tiles.set(key, img); }
+    if (!img.complete || !img.naturalWidth) continue;   // loading, or offline: the outline still shows
+    const a = toLocal(P, lat(ty), lon(tx)), b = toLocal(P, lat(ty + 1), lon(tx + 1));
+    const [ax, ay] = px(a.e, a.n).map(Math.round), [bx, by] = px(b.e, b.n).map(Math.round);
+    g.globalAlpha = 0.6; g.drawImage(img, ax, ay, bx - ax, by - ay); g.globalAlpha = 1;
+  }
+  g.strokeStyle = tok("--accent"); g.lineWidth = 1.5; g.beginPath();
+  P.outline.forEach(([lo, la], i) => { const l = toLocal(P, la, lo), [x, y] = px(l.e, l.n); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+  g.fillStyle = tok("--faint"); g.textAlign = "left"; g.textBaseline = "bottom";
+  g.fillText("Esri, Maxar, Earthstar Geographics", x0 + 6, y1 - 4, x1 - x0 - 12);   // squeezed, never cut, on a small map g.textAlign = "center";
+  g.restore();
+}
+
+// GPS moves the listener, smoothed so a jumpy fix doesn't throw the sounds around
+function gpsStop() { if (gpsId !== null) navigator.geolocation.clearWatch(gpsId); gpsId = null; gps = null; }
+$("gps").onclick = () => {
+  flash = null;   // the "At <place>" advice has been acted on
+  if (gpsId !== null) { gpsStop(); refresh(); return; }
+  if (!navigator.geolocation) { flash = ["No GPS", "This browser can't read your location."]; refresh(); return; }
+  gpsId = navigator.geolocation.watchPosition((p) => {
+    const l = toLocal(scene.place, p.coords.latitude, p.coords.longitude);
+    gps = { ...l, acc: p.coords.accuracy, far: Math.abs(l.e) > scene.w / 2 + 100 || Math.abs(l.n) > scene.d / 2 + 100 };
+    refresh();
+  }, (err) => { gpsStop(); flash = ["GPS unavailable", `${err.message || "Location was refused"}. Allow location for this page and try again.`]; refresh(); },
+  { enableHighAccuracy: true, maximumAge: 0 });
+  refresh();
+};
+$("place").onchange = (e) => {
+  gpsStop(); endDraw();
+  scene.place = e.target.value === "gazhane" ? GAZHANE : null;
+  document.body.dataset.place = e.target.value;
+  scene.w = scene.place ? scene.place.w : +$("sizeW").value; scene.d = scene.place ? scene.place.d : +$("sizeD").value;
+  if (!scene.place) north = 0;
+  flash = scene.place && ["At " + scene.place.name, "<strong>GPS</strong> follows you. North: point the phone's top where you look, press <strong>Recenter</strong>."];
+  Object.assign(scene.listener, { e: 0, n: 0 });
+  for (const o of scene.objects) clamp(o);
+  sendListener(); sendHead(); refresh();
+};
+
 function draw() {
   const r = canvas.getBoundingClientRect();
   layout();   // cheap; follows resizes and scene-size changes without a second code path
+  const now = performance.now(), dt = Math.min(0.1, (now - tPrev) / 1000); tPrev = now;
+  if (gps && !gps.far) {   // glide toward the fix (~0.8 s), re-place the sounds when it moved
+    const L = scene.listener, k = 1 - Math.exp(-dt / 0.8), de = (gps.e - L.e) * k, dn = (gps.n - L.n) * k;
+    if (Math.hypot(de, dn) > 0.005) { L.e += de; L.n += dn; clamp(L); sendListener(); }
+  }
   g.clearRect(0, 0, r.width, r.height);
   const [x0, y0] = px(-scene.w / 2, scene.d / 2), [x1, y1] = px(scene.w / 2, -scene.d / 2);
   g.fillStyle = tok("--sunk"); g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  if (scene.place) drawPlace(scene.place, x0, y0, x1, y1);
   // grid: every metre when there is room, every 5 m stronger
   g.lineWidth = 1;
-  for (const [step, col] of [[1, "--panel"], [5, "--hairline"]]) {
+  for (const [step, col] of scene.place ? [] : [[1, "--panel"], [5, "--hairline"]]) {
     if (step * view.s < 8) continue;
     g.strokeStyle = tok(col); g.beginPath();
     for (let e = Math.ceil(-scene.w / 2 / step) * step; e <= scene.w / 2; e += step) { const [x] = px(e, 0); g.moveTo(x, y0); g.lineTo(x, y1); }
@@ -439,7 +562,23 @@ function draw() {
   }
   g.strokeStyle = tok("--dim"); g.lineWidth = 1.5; g.strokeRect(x0, y0, x1 - x0, y1 - y0);   // the borders
   g.font = `${parseFloat(tok("--t-xs")) * parseFloat(getComputedStyle(document.documentElement).fontSize)}px ${tok("--font-mono")}`; g.fillStyle = tok("--faint"); g.textAlign = "center"; g.textBaseline = "bottom";
-  g.fillText(`N · ${scene.w} × ${scene.d} m`, (x0 + x1) / 2, y0 - 4);
+  g.fillText(scene.place ? `N · ${scene.place.name}` : `N · ${scene.w} × ${scene.d} m`, (x0 + x1) / 2, y0 - 4);
+  // zones and routes under everything: a soft area where they're all around you
+  for (const o of scene.objects) {
+    if (o.kind === "point") continue;
+    g.globalAlpha = 0.18; g.fillStyle = g.strokeStyle = tok(`--rel-${(o.id % 6) + 1}`);
+    if (o.kind === "zone") { const [x, y] = px(o.e, o.n); g.beginPath(); g.arc(x, y, o.r * view.s, 0, 2 * Math.PI); g.fill(); }
+    else if (o.route.length) {
+      g.lineWidth = Math.max(4, 2 * o.r * view.s); g.lineCap = g.lineJoin = "round"; g.beginPath();
+      o.route.forEach(([e, n], i) => { const [x, y] = px(e, n); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+      g.globalAlpha = 0.8; g.lineWidth = 1.5; g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  if (selected?.kind === "point" && scene.place) {   // a selected point shows how far it reaches
+    const [x, y] = px(selected.e, selected.n); g.setLineDash([4, 4]); g.strokeStyle = tok("--faint"); g.lineWidth = 1;
+    g.beginPath(); g.arc(x, y, selected.r * view.s, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+  }
 
   // listener + where the head looks: a 60° cone along the head's forward direction
   const [lx, ly] = px(scene.listener.e, scene.listener.n);
@@ -484,6 +623,11 @@ let drag = null;
 canvas.addEventListener("pointerdown", (e) => {
   flash = null;
   const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (drawing) {   // each tap is a corner; the marker sits on the first
+    const p = m(x, y); clamp(p); drawing.route.push([p.e, p.n]); [drawing.e, drawing.n] = drawing.route[0];
+    if (drawing.route.length >= 2) sendObject(drawing);
+    refresh(); return;
+  }
   const hit = [...scene.objects].reverse().find((o) => { const [ox, oy] = px(o.e, o.n); return Math.hypot(ox - x, oy - y) < 16; });
   const [lx, ly] = px(scene.listener.e, scene.listener.n);
   drag = hit || (Math.hypot(lx - x, ly - y) < 16 ? scene.listener : null);
@@ -493,7 +637,9 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   if (!drag) return;
   const r = canvas.getBoundingClientRect();
+  const was = [drag.e, drag.n];
   Object.assign(drag, m(e.clientX - r.left, e.clientY - r.top)); clamp(drag);
+  if (drag.route) drag.route = drag.route.map(([e2, n2]) => [e2 + drag.e - was[0], n2 + drag.n - was[1]]);   // a route moves whole
   drag === scene.listener ? sendListener() : sendObject(drag);
   if (drag === selected) refresh();
 });
@@ -503,7 +649,9 @@ canvas.addEventListener("keydown", (e) => {
   const d = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
   if (!d || !selected) return;
   const step = e.shiftKey ? 1 : 0.25;
-  selected.e += d[0] * step; selected.n += d[1] * step; clamp(selected); sendObject(selected); refresh(); e.preventDefault();
+  selected.e += d[0] * step; selected.n += d[1] * step; clamp(selected);
+  if (selected.route) selected.route = selected.route.map(([e2, n2]) => [e2 + d[0] * step, n2 + d[1] * step]);
+  sendObject(selected); refresh(); e.preventDefault();
 });
 // drop files on the map: the sound lands where it was dropped
 const mapEl = $("map");
