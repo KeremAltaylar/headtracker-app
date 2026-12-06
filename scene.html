@@ -662,6 +662,8 @@ mapEl.addEventListener("drop", (e) => {
   const r = canvas.getBoundingClientRect(), files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("audio/") || /\.(wav|mp3|m4a|aac|ogg|flac|aif+)$/i.test(f.name));
   if (files.length) addFiles(files, m(e.clientX - r.left, e.clientY - r.top));
 });
+// scene.html?place=gazhane opens straight at the place
+if (new URLSearchParams(location.search).get("place") === "gazhane") { $("place").value = "gazhane"; $("place").onchange({ target: $("place") }); }
 refresh();
 </script>
 </body>
