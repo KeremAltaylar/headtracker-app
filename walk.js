@@ -38,6 +38,7 @@ export function place(o, L) {
   if (o.kind === "zone") {          // all around you; fades over ZONE_FADE m outside the edge
     gain = fade(Math.hypot(o.e - L.e, o.n - L.n) - o.r, ZONE_FADE); spread = 0; h = 0;
   } else if (o.kind === "route") {  // r = half-width: inside it all around you, outside it comes from the nearest bit of route
+    if (!(o.route?.length >= 2)) return { e: L.e, n: L.n, h: 0, gain: 0 };   // being drawn: silent until it has two corners
     a = nearest(o.route, L.e, L.n); h = 0;
     const d = Math.hypot(a[0] - L.e, a[1] - L.n);
     gain = fade(d - o.r, ROUTE_FADE); spread = Math.min(1, d / Math.max(o.r, 1));

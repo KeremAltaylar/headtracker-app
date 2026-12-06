@@ -7,6 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Courier+Prime&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
+<link href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
 <style>
   /* Values from Design System/Tokens.md — nothing chosen here. */
   :root {
@@ -71,7 +73,30 @@
   /* 12-column stage: the map takes 8, the two panels 4 (C-9) */
   main { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s-4); padding: var(--s-4) var(--s-5); min-height: 0; }
   .map { grid-column: span 8; position: relative; min-height: 0; border: 1px solid var(--bdr); border-radius: 0.75rem; background: var(--ground); overflow: hidden; }
-  .map canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #stage { width: 100%; height: 100%; }
+  .map.drawing .maplibregl-canvas { cursor: crosshair; }
+  /* on-map controls, dressed like Fieldscape's: dark ground, hairline border */
+  .basemaps { position: absolute; top: var(--s-3); left: var(--s-3); display: flex; gap: var(--s-1); }
+  .basemaps button, .map .gps { font-size: var(--t-xs); padding: var(--s-1) var(--s-3); min-height: 2.25rem;
+    background: color-mix(in oklch, var(--sunk) 84%, transparent); border-color: var(--bdr); }
+  body:not([data-place="gazhane"]) .basemaps button[data-base] { display: none; }
+  .maplibregl-ctrl-attrib { font-family: var(--font-mono); font-size: 10px; background: color-mix(in oklch, var(--sunk) 80%, transparent) !important; }
+  .maplibregl-ctrl-attrib a { color: var(--faint); }
+  .maplibregl-ctrl-attrib-button { background-color: color-mix(in oklch, var(--sunk) 80%, transparent) !important; filter: invert(1) opacity(0.55); }
+  .maplibregl-ctrl-scale { background: color-mix(in oklch, var(--sunk) 80%, transparent) !important; border-color: var(--bdr) !important;
+    color: var(--faint) !important; font-family: var(--font-mono); font-size: 10px; }
+  /* sounds and the listener are DOM markers: easy to grab with a finger, numbered, in their colour */
+  .snd { display: grid; justify-items: center; cursor: grab; touch-action: none; }
+  .snd b { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; font: 700 var(--t-xs)/1 var(--font-mono);
+    color: var(--sunk); border: 2px solid var(--sunk); box-shadow: 0 0 0 1px color-mix(in oklch, var(--sunk) 50%, transparent), 0 1px 6px oklch(0% 0 0 / 0.5); }
+  .snd.off b { opacity: 0.5; border-style: dashed; }
+  .snd.sel b { outline: 2px solid var(--lamp); outline-offset: 2px; }
+  .snd span { margin-top: 2px; padding: 0 var(--s-1); border-radius: 0.25rem; font: var(--t-xs) var(--font-mono); color: var(--ink);
+    background: color-mix(in oklch, var(--sunk) 75%, transparent); white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+  .me { width: 0; height: 0; cursor: grab; touch-action: none; }
+  .me svg { position: absolute; left: -48px; top: -48px; width: 96px; height: 96px; overflow: visible; pointer-events: none; }
+  .me i { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: var(--lamp);
+    border: 3px solid var(--sunk); box-shadow: 0 1px 6px oklch(0% 0 0 / 0.5); }
   .map.drop { border-color: var(--lamp); }
   .side { grid-column: span 4; display: grid; align-content: start; gap: var(--s-4); min-height: 0; }
   .panel { display: grid; align-content: start; gap: var(--s-3); padding: var(--s-4); background: var(--panel); border: 1px solid var(--bdr); border-radius: 0.75rem; min-height: 0; }
@@ -128,7 +153,7 @@
   .meta span { white-space: nowrap; font: var(--t-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; }
 
   body[data-place="gazhane"] .gridonly, body:not([data-place="gazhane"]) .gps { display: none; }
-  .map .gps { position: absolute; right: var(--s-3); bottom: var(--s-3); }   /* on the map, like any map app: always in reach */
+  .map .gps { position: absolute; right: var(--s-3); bottom: 2.5rem; }   /* above the attribution */   /* on the map, like any map app: always in reach */
   #sceneFields { grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr)); }
   .num select, .num button { padding-inline: var(--s-2); min-width: 0; letter-spacing: 0.06em; }
   #objControls { display: grid; gap: var(--s-3); }
@@ -147,15 +172,18 @@
     main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; padding: var(--s-2) var(--s-3); gap: var(--s-2); }
     .map, .side { grid-column: 1; }
     .map { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-    .map canvas { height: 100%; min-height: 0; }
+    #stage { height: 100%; min-height: 0; }
     .notice { order: -1; position: static; transform: none; width: auto; gap: var(--s-1); padding: var(--s-2) var(--s-3);
       border: 0; border-bottom: 1px solid var(--bdr); border-radius: 0; backdrop-filter: none; background: var(--panel); }
     .notice p { font-size: var(--t-sm); }
     .head-inset { position: relative; top: auto; right: auto; grid-row: 2; grid-column: 1; justify-self: end; align-self: start;
       width: 6.5rem; margin: var(--s-2); }
-    .map > canvas { grid-row: 2; grid-column: 1; }
-    .map .gps { position: relative; right: auto; bottom: auto; grid-row: 2; grid-column: 1; justify-self: end; align-self: end; margin: var(--s-2);
-      font-size: var(--t-xs); min-height: 2.75rem; }
+    #stage { grid-row: 2; grid-column: 1; }
+    .basemaps { position: relative; top: auto; left: auto; grid-row: 2; grid-column: 1; justify-self: start; align-self: start; margin: var(--s-2); }
+    .map .gps { position: relative; right: auto; bottom: auto; grid-row: 2; grid-column: 1; justify-self: end; align-self: end; margin: var(--s-2) var(--s-2) 2rem;
+      min-height: 2.75rem; }
+    .basemaps button { min-height: 2.75rem; }
+    .basemaps button[data-base][aria-pressed="false"] { display: none; }   /* phone: one button, tap it for the next basemap */
     .side { grid-template-columns: 1fr; gap: var(--s-2); }
     .tabs { display: grid; }
     .coords { display: none; }   /* on a phone you place sounds by dragging; the numbers stay on bigger screens */
@@ -177,7 +205,10 @@
     .map { grid-column: span 6; }
     .side { grid-column: span 6; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
     .fields { grid-template-columns: 1fr 1fr; }
-    #objPanel .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #objPanel .fields { grid-template-columns: 1fr 1fr; }
+    #sceneFields { grid-template-columns: 1.4fr 1fr; }
+    .coords { display: none; }
+    .basemaps button[data-base][aria-pressed="false"] { display: none; }
   }
 </style>
 <script type="importmap">
@@ -204,7 +235,13 @@
 
 <main>
   <div class="map" id="map">
-    <canvas id="stage" tabindex="0" aria-label="Scene map, north up. Drag sounds or the listener; arrow keys move the selected sound (shift: 1 m)."></canvas>
+    <div id="stage" tabindex="0" aria-label="Scene map, north up. Drag sounds or the listener; arrow keys move the selected sound (shift: 1 m)."></div>
+    <div class="basemaps" role="group" aria-label="Basemap">
+      <button data-base="sat" aria-pressed="true">Satellite</button>
+      <button data-base="osm" aria-pressed="false">Map</button>
+      <button data-base="virtual" aria-pressed="false" title="Only the sounds, on a dark ground">Virtual</button>
+      <button id="fit" title="Show the whole place">Fit</button>
+    </div>
     <div class="head-inset" id="headInset" aria-hidden="true"><canvas id="headView"></canvas></div>
     <button class="gps" id="gps" aria-pressed="false" title="Your position from the phone's GPS moves the listener">GPS</button>
     <div class="notice" id="notice" role="status">
@@ -251,7 +288,7 @@
           <label class="num"><span class="label">Kind</span>
             <select id="objKind"><option value="point">Point</option><option value="zone">Zone</option><option value="route">Route</option></select></label>
           <label class="num"><span class="label" id="objRLabel">Reach m</span><input type="number" id="objR" step="1" min="1" max="500"></label>
-          <div class="num" id="objDrawCell"><span class="label">Route</span><button id="objDraw" aria-pressed="false">Draw</button></div>
+          <div class="num" id="objDrawCell"><span class="label" id="objDrawLabel">Route</span><button id="objDraw" aria-pressed="false">Draw</button></div>
         </div>
       </div>
     </section>
@@ -287,6 +324,7 @@ const scene = { w: 20, d: 20, place: null, listener: { e: 0, n: 0 }, objects: []
 // place: null = the plain grid; GAZHANE = a real place, metres from its centre, listener from GPS (or dragged)
 let drawing = null, oldRoute = null;   // the route being drawn, and what it was before
 let gpsId = null, gps = null, tPrev = performance.now();   // gps: { e, n, acc, far } in place metres
+let mapUp = false;   // refresh() can run (tracker callbacks) before the map section below has run
 let selected = null, trackerNotice = null, flash = null;   // flash: a one-off error notice, cleared on the next map interaction
 const toEngine = (e, n, h) => ({ x: n, y: -e, z: h });
 
@@ -413,7 +451,7 @@ $("order").onchange = () => node && buildNode();
 for (const [id, key] of [["sizeW", "w"], ["sizeD", "d"]]) $(id).onchange = (e) => {
   scene[key] = Math.max(4, Math.min(500, +e.target.value || 20)); e.target.value = scene[key];
   for (const p of [scene.listener, ...scene.objects]) clamp(p);
-  sendListener(); scene.objects.forEach(sendObject); refresh();
+  sendListener(); placeShapes(); fit(false); refresh();
 };
 const withSel = (f) => (e) => { if (selected) { f(selected, e); sendObject(selected); refresh(); } };
 $("objPlay").onclick = withSel((o) => { o.playing = !o.playing; if (o.playing && !o.loop) send({ type: "seek", id: o.id, frame: 0 }); });
@@ -459,14 +497,16 @@ function refresh() {
     $("objR").disabled = o.kind === "point" && !scene.place;   // a grid point fades by distance in the engine
     if (document.activeElement !== $("objR")) $("objR").value = Math.round(o.kind === "route" ? o.r * 2 : o.r);
     $("objDrawCell").hidden = o.kind !== "route";
-    $("objDraw").textContent = drawing ? "Done" : "Draw"; $("objDraw").setAttribute("aria-pressed", String(!!drawing));
+    // the hint lives here, not in the notice: on a phone the notice sits above the map and would shift it under your taps
+    $("objDraw").textContent = drawing ? "Done" : "Draw"; $("objDrawLabel").textContent = drawing ? "Tap corners" : "Route"; $("objDraw").setAttribute("aria-pressed", String(!!drawing));
   }
+  if (mapUp) { syncMarkers(); shapes(); }
+  $("map").classList.toggle("drawing", !!drawing);
   $("gps").textContent = gps ? `GPS ±${Math.round(gps.acc)} m` : gpsId !== null ? "GPS …" : "GPS";
   $("gps").setAttribute("aria-pressed", String(gpsId !== null));
   // one notice, most important first: errors, then why it's silent, then what to do in an empty scene
   const n = flash || trackerNotice
     || (engineError && ["Sound engine stopped", `${engineError}. Reload the page; if it repeats, the browser can't run the engine.`])
-    || (drawing && ["Drawing a route", "Tap the map to add corners, then press <strong>Done</strong>."])
     || (gps?.far && ["Far from " + scene.place.name, `GPS puts you ${(Math.hypot(gps.e, gps.n) / 1000).toFixed(1)} km away. Drag the listener to try it here; on site it follows you.`])
     || (!running && ["Sound is off", "Press <strong>Sound on</strong> — browsers only start audio after a click."])
     || (!scene.objects.length && ["Empty scene", matchMedia("(pointer: coarse)").matches
@@ -476,56 +516,176 @@ function refresh() {
   if (n) { $("noticeTitle").textContent = n[0]; $("noticeText").innerHTML = n[1]; }
 }
 
-// ---------- map ----------
-const canvas = $("stage"), g = canvas.getContext("2d");
-const tok = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-let view = { s: 1, cx: 0, cy: 0 };
-function layout() {
-  const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio, 2);
-  const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
-  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  view = { s: Math.min(r.width / (scene.w + 2), (r.height - 40) / scene.d), cx: r.width / 2, cy: r.height / 2 };   // 20 px above and below for the label
-}
-const px = (e, n) => [view.cx + e * view.s, view.cy - n * view.s];
-const m = (x, y) => ({ e: (x - view.cx) / view.s, n: (view.cy - y) / view.s });
+// ---------- map (MapLibre, as in Fieldscape) ----------
+// The scene stays in place metres (e, n); the map only shows it. Grid = a metre frame anchored at 0°, 0° with no basemap.
+const GRID = { name: "Grid", lat: 0, lon: 0, outline: null };
+const P = () => scene.place || GRID;
+const ll = (e, n) => { const q = toLatLon(P(), e, n); return [q.lon, q.lat]; };
+const en = ({ lng, lat }) => toLocal(P(), lat, lng);
+const hex = (v) => {   // MapLibre can't parse oklch: let the browser resolve the token
+  const c = document.createElement("canvas").getContext("2d");
+  c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(v).trim(); c.fillRect(0, 0, 1, 1);
+  return "#" + [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((x) => x.toString(16).padStart(2, "0")).join("");
+};
+const C = { ink: hex("--ink"), lamp: hex("--lamp"), dark: hex("--sunk"), faint: hex("--faint"), accent: hex("--accent"), hair: hex("--hairline"),
+  rel: [1, 2, 3, 4, 5, 6].map((i) => hex(`--rel-${i}`)) };
+const colourHex = (o) => C.rel[o.id % 6];
+const FC = (features) => ({ type: "FeatureCollection", features });
+const ring = (e, n, r, k = 64) => Array.from({ length: k + 1 }, (_, i) => ll(e + r * Math.sin(i / k * 2 * Math.PI), n + r * Math.cos(i / k * 2 * Math.PI)));
+const RASTER = {
+  sat: { tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], attr: "Imagery © Esri" },
+  osm: { tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], attr: "© OpenStreetMap contributors" },
+};
+const empty = () => ({ type: "geojson", data: FC([]) });
+const sources = { outline: { ...empty(), attribution: "Outline © OpenStreetMap contributors, ODbL" }, grid: empty(), draft: empty(), zones: empty(), routes: empty(), reach: empty(), acc: empty() };
+for (const [k, r] of Object.entries(RASTER)) sources["base-" + k] = { type: "raster", tileSize: 256, tiles: r.tiles, maxzoom: 19, attribution: r.attr };
+// route band: its real width in metres at every zoom (pixels per metre double per zoom step)
+const mpp0 = 40075016.686 / 256;
+const band = (lat) => ["interpolate", ["exponential", 2], ["zoom"], 0, ["/", ["*", 2, ["get", "r"]], mpp0 * Math.cos(lat * Math.PI / 180)],
+  24, ["*", 16777216, ["/", ["*", 2, ["get", "r"]], mpp0 * Math.cos(lat * Math.PI / 180)]]];
+const map = new maplibregl.Map({
+  container: "stage", attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, keyboard: false, maxZoom: 21,
+  center: [GAZHANE.lon, GAZHANE.lat], zoom: 17,
+  style: { version: 8, sources, layers: [
+    { id: "base-virtual", type: "background", paint: { "background-color": C.dark } },
+    { id: "base-sat", type: "raster", source: "base-sat" },
+    { id: "base-osm", type: "raster", source: "base-osm", layout: { visibility: "none" } },
+    { id: "grid", type: "line", source: "grid", paint: { "line-color": ["get", "c"], "line-width": ["get", "w"] } },
+    // the place: dashed near-white over a dark casing, holds on any basemap (Fieldscape's forest frame)
+    { id: "outline-fill", type: "fill", source: "outline", paint: { "fill-color": C.accent, "fill-opacity": 0.08 } },
+    { id: "outline-casing", type: "line", source: "outline", paint: { "line-color": C.dark, "line-width": 6, "line-opacity": 0.7 }, layout: { "line-join": "round" } },
+    { id: "outline-line", type: "line", source: "outline", paint: { "line-color": C.ink, "line-width": 2.2, "line-dasharray": [6, 3] }, layout: { "line-join": "round" } },
+    // zones: a pale ring, lit when you stand inside (Fieldscape)
+    { id: "zone-fill", type: "fill", source: "zones", paint: { "fill-color": ["get", "c"], "fill-opacity": ["case", ["get", "inside"], 0.28, 0.1] } },
+    { id: "zone-line", type: "line", source: "zones", paint: { "line-color": ["case", ["get", "inside"], C.lamp, ["get", "c"]],
+      "line-width": ["case", ["get", "inside"], 2.6, ["get", "sel"], 2.4, 1.4] } },
+    // routes: their all-around band at true width, then a white line over a dark casing (Fieldscape)
+    { id: "route-band", type: "line", source: "routes", paint: { "line-color": ["get", "c"], "line-opacity": ["case", ["get", "inside"], 0.35, 0.18], "line-width": band(GAZHANE.lat) },
+      layout: { "line-cap": "round", "line-join": "round" } },
+    { id: "route-casing", type: "line", source: "routes", paint: { "line-color": C.dark, "line-opacity": 0.9, "line-width": 9 }, layout: { "line-cap": "round", "line-join": "round" } },
+    { id: "route-line", type: "line", source: "routes", paint: { "line-color": ["case", ["get", "sel"], C.lamp, "#ffffff"], "line-width": ["case", ["get", "sel"], 4, 2.6] },
+      layout: { "line-cap": "round", "line-join": "round" } },
+    { id: "draft-vertex", type: "circle", source: "draft", paint: { "circle-radius": 5, "circle-color": C.lamp, "circle-stroke-width": 1.5, "circle-stroke-color": C.dark } },
+    { id: "reach", type: "line", source: "reach", paint: { "line-color": C.ink, "line-width": 1.2, "line-opacity": 0.8, "line-dasharray": [3, 3] } },
+    // your position with its uncertainty, not as a confident dot (Fieldscape)
+    { id: "acc-fill", type: "fill", source: "acc", paint: { "fill-color": C.lamp, "fill-opacity": 0.14 } },
+    { id: "acc-line", type: "line", source: "acc", paint: { "line-color": C.lamp, "line-width": 1, "line-opacity": 0.5 } },
+  ] },
+});
+map.addControl(new maplibregl.ScaleControl({ maxWidth: 90 }), "bottom-left");
+let mapReady = false;
+map.on("load", () => {
+  mapReady = true; placeShapes(); shapes();
+  $("stage").querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");   // credits behind the (i), not over the map
+});
+const setData = (id, fc) => { if (mapReady) map.getSource(id).setData(fc); };
 
-// A real place: satellite tiles (Esri World Imagery, as in Fieldscape), dimmed, under the place's outline
-const tiles = new Map();
-function drawPlace(P, x0, y0, x1, y1) {
-  const dpr = Math.min(devicePixelRatio, 2);
-  const z = Math.max(15, Math.min(19, Math.round(Math.log2(156543.03 * Math.cos(P.lat * Math.PI / 180) * view.s * dpr))));   // ~1 tile pixel per screen pixel
-  const N = 2 ** z, X = (lon) => (lon + 180) / 360 * N;
-  const Y = (lat) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * N; };
-  const lon = (x) => x / N * 360 - 180, lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / N))) * 180 / Math.PI;
-  const nw = toLatLon(P, -scene.w / 2, scene.d / 2), se = toLatLon(P, scene.w / 2, -scene.d / 2);
-  g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip();
-  for (let tx = Math.floor(X(nw.lon)); tx <= Math.floor(X(se.lon)); tx++) for (let ty = Math.floor(Y(nw.lat)); ty <= Math.floor(Y(se.lat)); ty++) {
-    const key = `${z}/${tx}/${ty}`; let img = tiles.get(key);
-    if (!img) { img = new Image(); img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`; tiles.set(key, img); }
-    if (!img.complete || !img.naturalWidth) continue;   // loading, or offline: the outline still shows
-    const a = toLocal(P, lat(ty), lon(tx)), b = toLocal(P, lat(ty + 1), lon(tx + 1));
-    const [ax, ay] = px(a.e, a.n).map(Math.round), [bx, by] = px(b.e, b.n).map(Math.round);
-    g.globalAlpha = 0.6; g.drawImage(img, ax, ay, bx - ax, by - ay); g.globalAlpha = 1;
-  }
-  g.strokeStyle = tok("--accent"); g.lineWidth = 1.5; g.beginPath();
-  P.outline.forEach(([lo, la], i) => { const l = toLocal(P, la, lo), [x, y] = px(l.e, l.n); i ? g.lineTo(x, y) : g.moveTo(x, y); });
-  g.stroke();
-  g.fillStyle = tok("--faint"); g.textAlign = "left"; g.textBaseline = "bottom";
-  g.fillText("Esri, Maxar, Earthstar Geographics", x0 + 6, y1 - 4, x1 - x0 - 12);   // squeezed, never cut, on a small map g.textAlign = "center";
-  g.restore();
+function fit(animate = true) {
+  const pad = Math.min(40, map.getContainer().clientWidth / 10);
+  map.fitBounds([ll(-scene.w / 2, -scene.d / 2), ll(scene.w / 2, scene.d / 2)], { padding: pad, animate });
 }
+$("fit").onclick = () => fit();
+function basemap(k) {
+  for (const b of ["sat", "osm"]) map.setLayoutProperty("base-" + b, "visibility", b === k ? "visible" : "none");
+  document.querySelectorAll("[data-base]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.base === k)));
+}
+const BASES = ["sat", "osm", "virtual"];
+document.querySelectorAll("[data-base]").forEach((b) => b.onclick = () => {   // the pressed one again = the next (the phone shows only that one)
+  if (mapReady) basemap(b.getAttribute("aria-pressed") === "true" ? BASES[(BASES.indexOf(b.dataset.base) + 1) % 3] : b.dataset.base);
+});
+
+function placeShapes() {   // what only changes with the place: its outline, or the grid's metre lines
+  const p = P();
+  setData("outline", FC(p.outline ? [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [p.outline] } }] : []));
+  const lines = [];
+  if (!scene.place) {
+    const W = scene.w / 2, D = scene.d / 2, line = (a, b, c, w) => lines.push({ type: "Feature", properties: { c, w }, geometry: { type: "LineString", coordinates: [a, b] } });
+    for (let e = Math.ceil(-W); e <= W; e++) line(ll(e, -D), ll(e, D), e % 5 ? hex("--panel") : C.hair, 1);
+    for (let n = Math.ceil(-D); n <= D; n++) line(ll(-W, n), ll(W, n), n % 5 ? hex("--panel") : C.hair, 1);
+    const box = [ll(-W, -D), ll(W, -D), ll(W, D), ll(-W, D), ll(-W, -D)];
+    lines.push({ type: "Feature", properties: { c: hex("--dim"), w: 1.5 }, geometry: { type: "LineString", coordinates: box } });
+  }
+  setData("grid", FC(lines));
+  if (mapReady) { map.setLayoutProperty("base-sat", "visibility", scene.place ? "visible" : "none"); map.setLayoutProperty("base-osm", "visibility", "none");
+    if (scene.place) basemap("sat"); }
+}
+function shapes() {   // zones, routes, the selected point's reach, the GPS uncertainty: everything that moves with the scene
+  const L = scene.listener, zones = [], routes = [], reach = [];
+  for (const o of scene.objects) {
+    const props = { c: colourHex(o), sel: o === selected, r: o.r };
+    if (o.kind === "zone") zones.push({ type: "Feature", properties: { ...props, inside: Math.hypot(o.e - L.e, o.n - L.n) <= o.r }, geometry: { type: "Polygon", coordinates: [ring(o.e, o.n, o.r)] } });
+    if (o.kind === "route" && o.route?.length >= 2) {
+      const inside = place(o, L).gain >= 0.999;
+      routes.push({ type: "Feature", properties: { ...props, inside }, geometry: { type: "LineString", coordinates: o.route.map(([e, n]) => ll(e, n)) } });
+    }
+  }
+  if (selected?.kind === "point" && scene.place) reach.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: ring(selected.e, selected.n, selected.r) } });
+  setData("draft", FC((drawing?.route || []).map(([e, n]) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: ll(e, n) } }))));
+  setData("zones", FC(zones)); setData("routes", FC(routes)); setData("reach", FC(reach));
+  setData("acc", FC(gps && !gps.far ? [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring(L.e, L.n, gps.acc, 48)] } }] : []));
+}
+
+// markers: one per sound, numbered, draggable; a route's marker drags the whole route
+const markers = new Map();
+let markerTap = 0;   // a tap on a marker must not also count as a tap on the map
+function syncMarkers() {
+  for (const [id, mk] of markers) if (!scene.objects.some((o) => o.id === id)) { mk.remove(); markers.delete(id); }
+  for (const o of scene.objects) {
+    let mk = markers.get(o.id);
+    if (!mk) {
+      const el = document.createElement("div"); el.className = "snd"; el.innerHTML = "<b></b><span></span>";
+      el.addEventListener("pointerdown", () => { markerTap = performance.now(); });
+      el.addEventListener("click", (e) => { e.stopPropagation(); markerTap = performance.now(); flash = null; select(o); });
+      mk = new maplibregl.Marker({ element: el, draggable: true, anchor: "top", offset: [0, -13] }).setLngLat(ll(o.e, o.n)).addTo(map);
+      let was = null;
+      mk.on("dragstart", () => { was = [o.e, o.n]; select(o); });
+      mk.on("drag", () => {
+        const p = en(mk.getLngLat()); Object.assign(o, p); clamp(o);
+        if (o.route) o.route = o.route.map(([e2, n2]) => [e2 + o.e - was[0], n2 + o.n - was[1]]);
+        was = [o.e, o.n]; sendObject(o); shapes(); refresh();
+      });
+      mk.on("dragend", () => mk.setLngLat(ll(o.e, o.n)));
+      markers.set(o.id, mk);
+    }
+    const el = mk.getElement();
+    el.querySelector("b").textContent = o.id + 1; el.querySelector("b").style.background = colourHex(o);
+    el.querySelector("span").textContent = o.name;
+    el.classList.toggle("sel", o === selected); el.classList.toggle("off", !(o.playing && o.state === "ok"));
+    mk.setLngLat(ll(o.e, o.n));
+  }
+}
+// the listener: a lamp dot with the head's 60° look cone; draggable unless GPS is driving it
+const meEl = document.createElement("div"); meEl.className = "me";
+meEl.innerHTML = `<svg viewBox="-48 -48 96 96"><g id="cone"><path d="M0 0 L-24 -41.6 A48 48 0 0 1 24 -41.6 Z" fill="${C.lamp}" fill-opacity="0.25"/>
+  <line x1="0" y1="0" x2="0" y2="-38" stroke="${C.lamp}" stroke-width="2.5" stroke-linecap="round"/></g></svg><i></i>`;
+meEl.addEventListener("pointerdown", () => { markerTap = performance.now(); });
+const me = new maplibregl.Marker({ element: meEl, draggable: true }).setLngLat(ll(0, 0)).addTo(map);
+me.on("drag", () => { if (gps && !gps.far) return; Object.assign(scene.listener, en(me.getLngLat())); clamp(scene.listener); sendListener(); shapes(); refresh(); });
+me.on("dragend", () => me.setLngLat(ll(scene.listener.e, scene.listener.n)));
+
+map.on("click", (e) => {
+  if (performance.now() - markerTap < 400) return;
+  flash = null;
+  if (drawing) {   // each tap is a corner; the marker sits on the first
+    const p = en(e.lngLat); clamp(p); drawing.route.push([p.e, p.n]); [drawing.e, drawing.n] = drawing.route[0];
+    if (drawing.route.length >= 2) sendObject(drawing);
+    refresh(); return;
+  }
+  select(null);
+});
 
 // GPS moves the listener, smoothed so a jumpy fix doesn't throw the sounds around
-function gpsStop() { if (gpsId !== null) navigator.geolocation.clearWatch(gpsId); gpsId = null; gps = null; }
+function gpsStop() { if (gpsId !== null) navigator.geolocation.clearWatch(gpsId); gpsId = null; gps = null; shapes(); }
 $("gps").onclick = () => {
   flash = null;   // the "At <place>" advice has been acted on
   if (gpsId !== null) { gpsStop(); refresh(); return; }
   if (!navigator.geolocation) { flash = ["No GPS", "This browser can't read your location."]; refresh(); return; }
+  let first = true;
   gpsId = navigator.geolocation.watchPosition((p) => {
     const l = toLocal(scene.place, p.coords.latitude, p.coords.longitude);
     gps = { ...l, acc: p.coords.accuracy, far: Math.abs(l.e) > scene.w / 2 + 100 || Math.abs(l.n) > scene.d / 2 + 100 };
-    refresh();
+    if (first && !gps.far) map.easeTo({ center: ll(gps.e, gps.n) });   // first fix: show where you are
+    first = false; refresh();
   }, (err) => { gpsStop(); flash = ["GPS unavailable", `${err.message || "Location was refused"}. Allow location for this page and try again.`]; refresh(); },
   { enableHighAccuracy: true, maximumAge: 0 });
   refresh();
@@ -539,116 +699,37 @@ $("place").onchange = (e) => {
   flash = scene.place && ["At " + scene.place.name, "<strong>GPS</strong> follows you. North: point the phone's top where you look, press <strong>Recenter</strong>."];
   Object.assign(scene.listener, { e: 0, n: 0 });
   for (const o of scene.objects) clamp(o);
-  sendListener(); sendHead(); refresh();
+  // the band width expression depends on latitude
+  if (mapReady) map.setPaintProperty("route-band", "line-width", band(P().lat));
+  placeShapes(); fit(false); sendListener(); sendHead(); refresh();
 };
 
-function draw() {
-  const r = canvas.getBoundingClientRect();
-  layout();   // cheap; follows resizes and scene-size changes without a second code path
+function tick() {
   const now = performance.now(), dt = Math.min(0.1, (now - tPrev) / 1000); tPrev = now;
+  const L = scene.listener;
   if (gps && !gps.far) {   // glide toward the fix (~0.8 s), re-place the sounds when it moved
-    const L = scene.listener, k = 1 - Math.exp(-dt / 0.8), de = (gps.e - L.e) * k, dn = (gps.n - L.n) * k;
-    if (Math.hypot(de, dn) > 0.005) { L.e += de; L.n += dn; clamp(L); sendListener(); }
+    const k = 1 - Math.exp(-dt / 0.8), de = (gps.e - L.e) * k, dn = (gps.n - L.n) * k;
+    if (Math.hypot(de, dn) > 0.005) { L.e += de; L.n += dn; clamp(L); sendListener(); if (Math.random() < 0.2) shapes(); }
   }
-  g.clearRect(0, 0, r.width, r.height);
-  const [x0, y0] = px(-scene.w / 2, scene.d / 2), [x1, y1] = px(scene.w / 2, -scene.d / 2);
-  g.fillStyle = tok("--sunk"); g.fillRect(x0, y0, x1 - x0, y1 - y0);
-  if (scene.place) drawPlace(scene.place, x0, y0, x1, y1);
-  // grid: every metre when there is room, every 5 m stronger
-  g.lineWidth = 1;
-  for (const [step, col] of scene.place ? [] : [[1, "--panel"], [5, "--hairline"]]) {
-    if (step * view.s < 8) continue;
-    g.strokeStyle = tok(col); g.beginPath();
-    for (let e = Math.ceil(-scene.w / 2 / step) * step; e <= scene.w / 2; e += step) { const [x] = px(e, 0); g.moveTo(x, y0); g.lineTo(x, y1); }
-    for (let n = Math.ceil(-scene.d / 2 / step) * step; n <= scene.d / 2; n += step) { const [, y] = px(0, n); g.moveTo(x0, y); g.lineTo(x1, y); }
-    g.stroke();
-  }
-  g.strokeStyle = tok("--dim"); g.lineWidth = 1.5; g.strokeRect(x0, y0, x1 - x0, y1 - y0);   // the borders
-  g.font = `${parseFloat(tok("--t-xs")) * parseFloat(getComputedStyle(document.documentElement).fontSize)}px ${tok("--font-mono")}`; g.fillStyle = tok("--faint"); g.textAlign = "center"; g.textBaseline = "bottom";
-  g.fillText(scene.place ? `N · ${scene.place.name}` : `N · ${scene.w} × ${scene.d} m`, (x0 + x1) / 2, y0 - 4);
-  // zones and routes under everything: a soft area where they're all around you
-  for (const o of scene.objects) {
-    if (o.kind === "point") continue;
-    g.globalAlpha = 0.18; g.fillStyle = g.strokeStyle = tok(`--rel-${(o.id % 6) + 1}`);
-    if (o.kind === "zone") { const [x, y] = px(o.e, o.n); g.beginPath(); g.arc(x, y, o.r * view.s, 0, 2 * Math.PI); g.fill(); }
-    else if (o.route.length) {
-      g.lineWidth = Math.max(4, 2 * o.r * view.s); g.lineCap = g.lineJoin = "round"; g.beginPath();
-      o.route.forEach(([e, n], i) => { const [x, y] = px(e, n); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
-      g.globalAlpha = 0.8; g.lineWidth = 1.5; g.stroke();
-    }
-    g.globalAlpha = 1;
-  }
-  if (selected?.kind === "point" && scene.place) {   // a selected point shows how far it reaches
-    const [x, y] = px(selected.e, selected.n); g.setLineDash([4, 4]); g.strokeStyle = tok("--faint"); g.lineWidth = 1;
-    g.beginPath(); g.arc(x, y, selected.r * view.s, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
-  }
-
-  // listener + where the head looks: a 60° cone along the head's forward direction
-  const [lx, ly] = px(scene.listener.e, scene.listener.n);
+  me.setLngLat(ll(L.e, L.n));
   const f = rotate(head, [1, 0, 0]), yaw = Math.atan2(f[1], f[0]);   // AmbiX: + = left of north
-  const a = -Math.PI / 2 - yaw, R = Math.max(40, 2.5 * view.s);       // canvas angle: north is up
-  g.globalAlpha = 0.22; g.fillStyle = tok("--lamp");
-  g.beginPath(); g.moveTo(lx, ly); g.arc(lx, ly, R, a - Math.PI / 6, a + Math.PI / 6); g.closePath(); g.fill();
-  g.globalAlpha = 1;
-  g.strokeStyle = tok("--lamp"); g.lineWidth = 2; g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx + Math.cos(a) * R * 0.8, ly + Math.sin(a) * R * 0.8); g.stroke();
-  g.fillStyle = tok("--ink"); g.beginPath(); g.arc(lx, ly, 7, 0, 2 * Math.PI); g.fill();
-
-  for (const o of scene.objects) {
-    const [x, y] = px(o.e, o.n);
-    g.globalAlpha = o.playing && o.state === "ok" ? 1 : 0.45;
-    g.fillStyle = tok(`--rel-${(o.id % 6) + 1}`);
-    g.beginPath(); g.arc(x, y, 10, 0, 2 * Math.PI); g.fill();
-    if (o.state !== "ok") { g.setLineDash([3, 3]); g.strokeStyle = tok("--ink"); g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); }
-    g.globalAlpha = 1;
-    if (o === selected) { g.strokeStyle = tok("--ink"); g.lineWidth = 2; g.beginPath(); g.arc(x, y, 14, 0, 2 * Math.PI); g.stroke(); }
-    g.fillStyle = tok("--sunk"); g.textBaseline = "middle"; g.fillText(o.id + 1, x, y + 1);
-    g.fillStyle = tok("--dim"); g.textBaseline = "top"; g.fillText(o.name.slice(0, 18), x, y + 16);
-  }
-
-  // readouts
+  meEl.querySelector("#cone").setAttribute("transform", `rotate(${(-yaw * 180 / Math.PI).toFixed(1)})`);
   if (tracker.hasData) {
     const deg = 180 / Math.PI, pitch = Math.asin(Math.max(-1, Math.min(1, f[2])));
     $("yaw").textContent = fmtDeg(yaw * deg); $("pitch").textContent = fmtDeg(pitch * deg);
   } else { $("yaw").textContent = $("pitch").textContent = "—"; }
   if (selected) {   // where the selected sound is, relative to where you look (+ = to your left)
-    const de = selected.e - scene.listener.e, dn = selected.n - scene.listener.n, toObj = Math.atan2(-de, dn);
+    const de = selected.e - L.e, dn = selected.n - L.n, toObj = Math.atan2(-de, dn);
     let rel = (toObj - yaw) * 180 / Math.PI; rel = ((rel + 540) % 360) - 180;
     $("bearing").textContent = fmtDeg(rel);
     $("distance").textContent = `To sound · ${Math.hypot(de, dn).toFixed(1)} m`;
   } else { $("bearing").textContent = "—"; $("distance").textContent = "To sound"; }
-  requestAnimationFrame(draw);
+  requestAnimationFrame(tick);
 }
-requestAnimationFrame(draw);
+requestAnimationFrame(tick);
 setInterval(() => { $("rate").textContent = `${tracker.rate} Hz · ${tracker.loss === null ? "—" : tracker.loss.toFixed(1)}% loss`; }, 1000);
 
-// drag sounds and the listener (W-4: record the drag before capturing)
-let drag = null;
-canvas.addEventListener("pointerdown", (e) => {
-  flash = null;
-  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  if (drawing) {   // each tap is a corner; the marker sits on the first
-    const p = m(x, y); clamp(p); drawing.route.push([p.e, p.n]); [drawing.e, drawing.n] = drawing.route[0];
-    if (drawing.route.length >= 2) sendObject(drawing);
-    refresh(); return;
-  }
-  const hit = [...scene.objects].reverse().find((o) => { const [ox, oy] = px(o.e, o.n); return Math.hypot(ox - x, oy - y) < 16; });
-  const [lx, ly] = px(scene.listener.e, scene.listener.n);
-  drag = hit || (Math.hypot(lx - x, ly - y) < 16 ? scene.listener : null);
-  select(hit || (drag ? selected : null));
-  try { canvas.setPointerCapture(e.pointerId); } catch {}
-});
-canvas.addEventListener("pointermove", (e) => {
-  if (!drag) return;
-  const r = canvas.getBoundingClientRect();
-  const was = [drag.e, drag.n];
-  Object.assign(drag, m(e.clientX - r.left, e.clientY - r.top)); clamp(drag);
-  if (drag.route) drag.route = drag.route.map(([e2, n2]) => [e2 + drag.e - was[0], n2 + drag.n - was[1]]);   // a route moves whole
-  drag === scene.listener ? sendListener() : sendObject(drag);
-  if (drag === selected) refresh();
-});
-const endDrag = () => { drag = null; };
-canvas.addEventListener("pointerup", endDrag); canvas.addEventListener("pointercancel", endDrag);
-canvas.addEventListener("keydown", (e) => {
+$("stage").addEventListener("keydown", (e) => {
   const d = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
   if (!d || !selected) return;
   const step = e.shiftKey ? 1 : 0.25;
@@ -662,11 +743,14 @@ mapEl.addEventListener("dragover", (e) => { e.preventDefault(); mapEl.classList.
 mapEl.addEventListener("dragleave", () => mapEl.classList.remove("drop"));
 mapEl.addEventListener("drop", (e) => {
   e.preventDefault(); mapEl.classList.remove("drop");
-  const r = canvas.getBoundingClientRect(), files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("audio/") || /\.(wav|mp3|m4a|aac|ogg|flac|aif+)$/i.test(f.name));
-  if (files.length) addFiles(files, m(e.clientX - r.left, e.clientY - r.top));
+  const r = $("stage").getBoundingClientRect(), files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("audio/") || /\.(wav|mp3|m4a|aac|ogg|flac|aif+)$/i.test(f.name));
+  if (files.length) addFiles(files, en(map.unproject([e.clientX - r.left, e.clientY - r.top])));
 });
+mapUp = true;
 // opens at Müze Gazhane; scene.html?place=grid opens the plain grid
 if (new URLSearchParams(location.search).get("place") !== "grid") { $("place").value = "gazhane"; $("place").onchange({ target: $("place") }); flash = null; }
+else { document.body.dataset.place = "grid"; fit(false); }
+map.on("load", () => fit(false));
 refresh();
 </script>
 </body>
