@@ -128,7 +128,7 @@
   .meta span { white-space: nowrap; font: var(--t-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; }
 
   body[data-place="gazhane"] .gridonly, body:not([data-place="gazhane"]) .gps { display: none; }
-  .gps { grid-column: span 2; }
+  .map .gps { position: absolute; right: var(--s-3); bottom: var(--s-3); }   /* on the map, like any map app: always in reach */
   #sceneFields { grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr)); }
   .num select, .num button { padding-inline: var(--s-2); min-width: 0; letter-spacing: 0.06em; }
   #objControls { display: grid; gap: var(--s-3); }
@@ -154,8 +154,11 @@
     .head-inset { position: relative; top: auto; right: auto; grid-row: 2; grid-column: 1; justify-self: end; align-self: start;
       width: 6.5rem; margin: var(--s-2); }
     .map > canvas { grid-row: 2; grid-column: 1; }
+    .map .gps { position: relative; right: auto; bottom: auto; grid-row: 2; grid-column: 1; justify-self: end; align-self: end; margin: var(--s-2);
+      font-size: var(--t-xs); min-height: 2.75rem; }
     .side { grid-template-columns: 1fr; gap: var(--s-2); }
     .tabs { display: grid; }
+    .coords { display: none; }   /* on a phone you place sounds by dragging; the numbers stay on bigger screens */
     body:not([data-tab="sound"]) #objPanel, body:not([data-tab="scene"]) #scenePanel, #sceneTitle { display: none; }
     .panel { padding: var(--s-3); gap: var(--s-2); }
     footer { grid-template-columns: repeat(3, 1fr); gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-4); }
@@ -203,6 +206,7 @@
   <div class="map" id="map">
     <canvas id="stage" tabindex="0" aria-label="Scene map, north up. Drag sounds or the listener; arrow keys move the selected sound (shift: 1 m)."></canvas>
     <div class="head-inset" id="headInset" aria-hidden="true"><canvas id="headView"></canvas></div>
+    <button class="gps" id="gps" aria-pressed="false" title="Your position from the phone's GPS moves the listener">GPS</button>
     <div class="notice" id="notice" role="status">
       <span class="eyebrow" id="noticeTitle"></span>
       <p id="noticeText"></p>
@@ -226,7 +230,6 @@
           <select id="order"><option value="1">1st</option><option value="2">2nd</option><option value="3" selected>3rd</option></select></label>
         <label class="num gridonly"><span class="label">Width m</span><input type="number" id="sizeW" min="4" max="500" step="1" value="20"></label>
         <label class="num gridonly"><span class="label">Depth m</span><input type="number" id="sizeD" min="4" max="500" step="1" value="20"></label>
-        <div class="num gps"><span class="label">Listener</span><button id="gps" aria-pressed="false" title="Your position from the phone's GPS moves the listener">GPS</button></div>
       </div>
     </section>
     <section class="panel" aria-labelledby="objTitle" id="objPanel">
@@ -239,7 +242,7 @@
           <button id="objRemove">Remove</button>
           <div class="field"><input type="range" id="objGain" min="-40" max="6" step="0.5" value="0" data-default="0" aria-label="Sound level"><output id="objGainOut"></output><span class="label">Level</span></div>
         </div>
-        <div class="fields">
+        <div class="fields coords">
           <label class="num"><span class="label">East m</span><input type="number" id="objE" step="0.1"></label>
           <label class="num"><span class="label">North m</span><input type="number" id="objN" step="0.1"></label>
           <label class="num"><span class="label">Height m</span><input type="number" id="objH" step="0.1" min="-5" max="20"></label>
@@ -662,8 +665,8 @@ mapEl.addEventListener("drop", (e) => {
   const r = canvas.getBoundingClientRect(), files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("audio/") || /\.(wav|mp3|m4a|aac|ogg|flac|aif+)$/i.test(f.name));
   if (files.length) addFiles(files, m(e.clientX - r.left, e.clientY - r.top));
 });
-// scene.html?place=gazhane opens straight at the place
-if (new URLSearchParams(location.search).get("place") === "gazhane") { $("place").value = "gazhane"; $("place").onchange({ target: $("place") }); }
+// opens at Müze Gazhane; scene.html?place=grid opens the plain grid
+if (new URLSearchParams(location.search).get("place") !== "grid") { $("place").value = "gazhane"; $("place").onchange({ target: $("place") }); flash = null; }
 refresh();
 </script>
 </body>
